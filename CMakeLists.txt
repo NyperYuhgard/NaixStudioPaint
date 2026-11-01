@@ -49,6 +49,8 @@ set(SOURCES
     src/ui/NewDocumentDialog.cpp
     src/io/ProjectIO.cpp
     src/io/KraReader.cpp
+    src/io/ClipReader.cpp
+    src/io/SqliteFile.cpp
     src/io/ZipArchive.cpp
     src/io/GifWriter.cpp
     src/io/GifReader.cpp
@@ -101,6 +103,8 @@ set(HEADERS
     src/ui/Icons.h
     src/io/ProjectIO.h
     src/io/KraReader.h
+    src/io/ClipReader.h
+    src/io/SqliteFile.h
     src/io/ZipArchive.h
     src/io/GifWriter.h
     src/io/GifReader.h

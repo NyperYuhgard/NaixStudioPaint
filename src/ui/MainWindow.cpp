@@ -3,6 +3,7 @@
 #include "canvas/CanvasWidget.h"
 #include "core/BrushSettings.h"
 #include "core/Document.h"
+#include "io/ClipReader.h"
 #include "io/GifReader.h"
 #include "io/GifWriter.h"
 #include "io/KraReader.h"
@@ -684,6 +685,29 @@ bool MainWindow::openFile(const QString &path)
         return true;
     }
 
+    if (ClipReader::isClipPath(path)) {
+        // Soporte experimental, igual que el .kra: se avisa antes de intentar nada.
+        QMessageBox::warning(
+            this, QStringLiteral("Soporte experimental"),
+            QStringLiteral("Precaución: el soporte para archivos de CLIP STUDIO PAINT "
+                           "está en estado experimental, cualquier problema, por "
+                           "favor reportar."));
+        if (!ClipReader::load(*loaded, path, &error)) {
+            QMessageBox::critical(this, QStringLiteral("Error al abrir"),
+                                  QStringLiteral("No se pudo abrir %1:\n%2").arg(path, error));
+            delete loaded;
+            return false;
+        }
+        if (!error.isEmpty())
+            QMessageBox::warning(this, QStringLiteral("Aviso al abrir"), error);
+        // El .clip NO se toca: el documento queda huérfano y Guardar como
+        // propondrá un .nsp nuevo con el mismo nombre.
+        adoptDocument(loaded, QString());
+        statusBar()->showMessage(QStringLiteral("%1 capas cargadas desde CLIP STUDIO")
+                                     .arg(m_document->layerCount()), 5000);
+        return true;
+    }
+
     if (GifReader::isGifPath(path)) {
         // Soporte experimental, igual que el .kra: se avisa antes de intentar nada.
         QMessageBox::warning(
@@ -769,7 +793,8 @@ void MainWindow::onOpenDocument()
     const QString path = QFileDialog::getOpenFileName(
         this, QStringLiteral("Abrir proyecto"), QString(),
         QStringLiteral("Proyectos NaixStudioPaint (*.nsp);;Archivos de Krita (*.kra);;"
-                       "GIF animados (*.gif);;Todos los archivos (*)"));
+                       "Archivos de CLIP STUDIO PAINT (*.clip);;GIF animados (*.gif);;"
+                       "Todos los archivos (*)"));
     if (!path.isEmpty())
         openFile(path);
 }

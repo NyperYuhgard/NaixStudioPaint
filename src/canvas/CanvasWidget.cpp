@@ -863,7 +863,7 @@ void CanvasWidget::dragEnterEvent(QDragEnterEvent *event)
                 const QString path = url.toLocalFile();
                 const QString ext = QFileInfo(path).suffix().toLower();
                 if (!ext.isEmpty()
-                    && QStringLiteral("png,jpg,jpeg,bmp,gif,webp,tiff,tif,kra").contains(ext)) {
+                    && QStringLiteral("png,jpg,jpeg,bmp,gif,webp,tiff,tif,kra,clip").contains(ext)) {
                     event->acceptProposedAction();
                     return;
                 }
