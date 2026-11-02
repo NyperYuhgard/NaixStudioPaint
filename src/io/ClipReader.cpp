@@ -9,8 +9,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
+#include <QPainterPath>
 #include <QSet>
+#include <QVector2D>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -38,6 +42,13 @@ constexpr int kMaxPixelesTesela = 4 * 1024 * 1024;
 constexpr int kMaxCrudoTesela = 32 * 1024 * 1024;           // canales·w·h
 constexpr int kMaxIdExterno = 4096;
 constexpr int kMaxCadenaMipmap = 16;
+constexpr qint64 kMaxBytesVector = 64LL * 1024 * 1024;   // el cuerpo de un externo
+constexpr int kMaxTrazosVector = 40000;                  // trazos de una capa
+constexpr int kMaxPuntosVector = 400000;                 // puntos de una capa
+constexpr int kMaxCabeceraTrazo = 4096;
+constexpr int kMaxRegistroPunto = 4096;
+constexpr int kMaxObjetosVectorPorCapa = 4096;
+constexpr double kMaxCoordenadaVector = 1000000.0;
 
 // ---- el cursor -------------------------------------------------------------
 
@@ -382,6 +393,333 @@ QString motivoDeCapaSinRaster(const Tabla &capas, const QVector<SqlValue> &fila)
     if (capas.entero(fila, QStringLiteral("LayerType")) & 256)
         return QStringLiteral("es de texto, 3D o cámara");
     return QStringLiteral("no guarda ráster");
+}
+
+// ---- las capas vectoriales --------------------------------------------------
+
+enum Curva { CurvaRecta, CurvaQuadratica, CurvaCubica, CurvaSinReconocer };
+enum TipoTrazo { TrazoNormal, TrazoRegla, TrazoMarco, TrazoSinReconocer };
+
+/// Un punto de un trazo: su posición en coordenadas de lienzo, los puntos de
+/// control del segmento que SALE de él (el último punto cierra la curva cuando
+/// el trazo es cerrado) y los factores con los que modula el grosor y la
+/// opacidad nominales del trazo.
+struct PuntoVector
+{
+    QPointF posicion;
+    QPointF controles[2];
+    int nControles = 0;
+    double factorAncho = 1.0;
+    double factorOpacidad = 1.0;
+};
+
+/// Un trazo ya reducido a lo que se puede pintar: el color principal, el grosor
+/// y la opacidad con los factores de sus puntos ya promediados, la curva y si
+/// se cierra.
+struct TrazoVector
+{
+    QColor color;
+    double grosor = 1.0;
+    double opacidad = 1.0;
+    bool cerrado = false;
+    Curva curva = CurvaRecta;
+    QVector<PuntoVector> puntos;
+};
+
+bool palabraBe(const uchar *d, qint64 largo, qint64 pos, quint32 *v)
+{
+    if (pos < 0 || pos + 4 > largo)
+        return false;
+    *v = (quint32(d[pos]) << 24) | (quint32(d[pos + 1]) << 16)
+         | (quint32(d[pos + 2]) << 8) | d[pos + 3];
+    return true;
+}
+
+/// Los números de un trazo son big endian como todo el archivo, y un NaN o un
+/// infinito en una coordenada dejaría un QPainterPath basura: salen como fallo.
+bool realBe(const uchar *d, qint64 largo, qint64 pos, double *v)
+{
+    if (pos < 0 || pos + 8 > largo)
+        return false;
+    quint64 crudo = 0;
+    for (int i = 0; i < 8; ++i)
+        crudo = (crudo << 8) | d[pos + i];
+    double salida;
+    std::memcpy(&salida, &crudo, sizeof(salida));
+    if (!std::isfinite(salida))
+        return false;
+    *v = salida;
+    return true;
+}
+
+bool realBe32(const uchar *d, qint64 largo, qint64 pos, double *v)
+{
+    quint32 crudo = 0;
+    if (!palabraBe(d, largo, pos, &crudo))
+        return false;
+    const float salida = *reinterpret_cast<const float *>(&crudo);
+    if (!std::isfinite(salida))
+        return false;
+    *v = double(salida);
+    return true;
+}
+
+/// La categoría del trazo, por los tres bits que se conocen (0x1 normal, 0x4 de
+/// regla, 0x8 de marco). Más de un bit a la vez es ambiguo y se queda sin usar.
+TipoTrazo tipoDeTrazo(quint32 banderas)
+{
+    switch (banderas & 0x0Du) {
+    case 0x01:
+        return TrazoNormal;
+    case 0x04:
+        return TrazoRegla;
+    case 0x08:
+        return TrazoMarco;
+    default:
+        return TrazoSinReconocer;
+    }
+}
+
+/// Qué geometría tienen los segmentos. La spline de CLIP STUDIO no tiene regla
+/// de interpolación conocida, así que se toma por polilínea, igual que el
+/// exportador de referencia.
+Curva curvaDeTrazo(quint32 banderas)
+{
+    switch (banderas & 0xF0u) {
+    case 0x10:
+    case 0x80:
+        return CurvaRecta;
+    case 0x20:
+        return CurvaQuadratica;
+    case 0x40:
+        return CurvaCubica;
+    default:
+        return CurvaSinReconocer;
+    }
+}
+
+/// Si la combinación de tamaños y banderas del registro es una de las que se
+/// entienden. El corpus de CLIP STUDIO da cuatro pares (cabecera, sección de
+/// puntos): 76/72 de regla, 88/72 y 92/76 de trazo normal y 96/72 de marco, y el
+/// tamaño del registro de punto dice la curva: 88 recta o spline, 104
+/// cuadrática, 120 cúbica. Lo que no encaja no se adivina: se cuenta y se deja
+/// de pintar.
+bool layoutEntendible(quint32 cabecera, quint32 seccion, quint32 punto,
+                      TipoTrazo tipo, Curva curva)
+{
+    const bool cabeceraBuena
+        = (tipo == TrazoNormal && ((cabecera == 88 && seccion == 72)
+                                   || (cabecera == 92 && seccion == 76)))
+          || (tipo == TrazoRegla && cabecera == 76 && seccion == 72)
+          || (tipo == TrazoMarco && cabecera == 96 && seccion == 72);
+    const bool puntoBueno
+        = ((curva == CurvaRecta && punto == 88) || (curva == CurvaQuadratica && punto == 104)
+           || (curva == CurvaCubica && punto == 120));
+    return tipo != TrazoSinReconocer && curva != CurvaSinReconocer && cabeceraBuena
+           && puntoBueno;
+}
+
+/// Recorrer el cuerpo externo de un objeto vectorial: la sucesión de registros
+/// de trazo, cada uno con su cabecera y `cuenta` registros de punto detrás. Los
+/// trazos con una cabecera que no se entiende no son un error de archivo, son
+/// otra versión de CLIP STUDIO: se cuentan en `sinEntender` y se pasan de largo,
+/// así que el aviso dice cuántos se quedaron fuera.
+bool leerTrazosVector(const uchar *cuerpo, qint64 largo, QVector<TrazoVector> *trazos,
+                      int *sinEntender, QString *error)
+{
+    qint64 i = 0;
+    qint64 puntosLeidos = 0;
+    while (i + 20 <= largo) {
+        quint32 cabecera = 0, seccion = 0, punto = 0, cuenta = 0;
+        if (!palabraBe(cuerpo, largo, i, &cabecera)
+            || !palabraBe(cuerpo, largo, i + 4, &seccion)
+            || !palabraBe(cuerpo, largo, i + 8, &punto)
+            || !palabraBe(cuerpo, largo, i + 16, &cuenta))
+            return fallarEn(error, QStringLiteral("la cabecera de un trazo se corta"));
+        if (cabecera < 20 || cabecera > quint32(kMaxCabeceraTrazo)
+            || punto > quint32(kMaxRegistroPunto))
+            return fallarEn(error, QStringLiteral("un trazo declara una cabecera de %1 y "
+                                                  "puntos de %2 bytes")
+                                      .arg(cabecera).arg(punto));
+        if (cuenta != 0 && punto == 0)
+            return fallarEn(error, QStringLiteral("un trazo declara %1 puntos de cero bytes")
+                                .arg(cuenta));
+        const qint64 fin = i + qint64(cabecera) + qint64(cuenta) * qint64(punto);
+        if (cuenta > quint32(kMaxPuntosVector) || fin > largo || fin <= i)
+            return fallarEn(error, QStringLiteral("un trazo del byte %1 se sale del cuerpo "
+                                                  "de %2 bytes")
+                                .arg(i).arg(largo));
+        if (trazos->size() >= kMaxTrazosVector
+            || puntosLeidos + qint64(cuenta) > qint64(kMaxPuntosVector))
+            return fallarEn(error, QStringLiteral("la capa vectorial tiene más de %1 "
+                                                  "puntos").arg(kMaxPuntosVector));
+        puntosLeidos += qint64(cuenta);
+
+        quint32 banderas = 0;
+        if (!palabraBe(cuerpo, largo, i + 20, &banderas))
+            return fallarEn(error, QStringLiteral("las banderas de un trazo se cortan"));
+        const TipoTrazo tipo = tipoDeTrazo(banderas);
+        const Curva curva = curvaDeTrazo(banderas);
+        if (!layoutEntendible(cabecera, seccion, punto, tipo, curva)) {
+            if (sinEntender)
+                ++*sinEntender;
+            i = fin;
+            continue;
+        }
+
+        TrazoVector trazo;
+        trazo.curva = curva;
+        trazo.cerrado = (banderas & 0x100u) != 0;
+        quint32 r = 0, g = 0, b = 0;
+        if (!palabraBe(cuerpo, largo, i + 40, &r) || !palabraBe(cuerpo, largo, i + 44, &g)
+            || !palabraBe(cuerpo, largo, i + 48, &b))
+            return fallarEn(error, QStringLiteral("el color de un trazo se corta"));
+        // Cada canal es una palabra de 32 bits y el byte de arriba es el valor de
+        // 8 bits que se pintó; los de abajo guardan precisión que aquí no hay
+        // dónde usar.
+        trazo.color = QColor(int(r >> 24), int(g >> 24), int(b >> 24));
+        double opacidad = 1.0;
+        if (!realBe(cuerpo, largo, i + 64, &opacidad) || opacidad < 0.0 || opacidad > 1.0)
+            return fallarEn(error, QStringLiteral("la opacidad de un trazo no vale nada"));
+        trazo.opacidad = opacidad;
+        // El radio del pincel se mueve de sitio según el layout, y la regla no
+        // tiene: sin radio se dibuja de un píxel, como el exportador de SVG.
+        if (tipo != TrazoRegla) {
+            const qint64 donde = tipo == TrazoMarco ? i + 84 : (cabecera == 92 ? i + 80 : i + 76);
+            double radio = -1.0;
+            if (realBe(cuerpo, largo, donde, &radio) && radio >= 0.0 && radio * 2.0 > 0.0)
+                trazo.grosor = radio * 2.0;
+        }
+
+        // Los factores de cada punto modulan el grosor y la opacidad nominales.
+        // Darles a los dos un grosor distinto por punto necesitaría reconstruir el
+        // contorno a mano, así que se promedian y el trazo sale con uno solo.
+        double sumaAncho = 0.0, sumaOpacidad = 0.0;
+        int conAncho = 0, conOpacidad = 0;
+        const qint64 basePuntos = i + qint64(cabecera);
+        trazo.puntos.reserve(int(cuenta));
+        for (quint32 n = 0; n < cuenta; ++n) {
+            const qint64 p = basePuntos + qint64(n) * qint64(punto);
+            PuntoVector nuevo;
+            if (!realBe(cuerpo, largo, p, &nuevo.posicion.rx())
+                || !realBe(cuerpo, largo, p + 8, &nuevo.posicion.ry())
+                || std::fabs(nuevo.posicion.x()) > kMaxCoordenadaVector
+                || std::fabs(nuevo.posicion.y()) > kMaxCoordenadaVector)
+                return fallarEn(error, QStringLiteral("la posición de un punto no es una "
+                                                     "coordenada de lienzo"));
+            double factor = 0.0;
+            if (realBe32(cuerpo, largo, p + 56, &factor) && factor >= 0.0
+                && factor < 1.0e6) {
+                nuevo.factorAncho = factor;
+                sumaAncho += factor;
+                ++conAncho;
+            }
+            if (realBe32(cuerpo, largo, p + 60, &factor) && factor >= 0.0 && factor <= 1.0) {
+                nuevo.factorOpacidad = factor;
+                sumaOpacidad += factor;
+                ++conOpacidad;
+            }
+            const int cuantos = curva == CurvaCubica ? 2 : (curva == CurvaQuadratica ? 1 : 0);
+            for (int c = 0; c < cuantos; ++c) {
+                double x = 0.0, y = 0.0;
+                const qint64 donde = p + 88 + qint64(c) * 16;
+                if (!realBe(cuerpo, largo, donde, &x) || !realBe(cuerpo, largo, donde + 8, &y)
+                    || std::fabs(x) > kMaxCoordenadaVector || std::fabs(y) > kMaxCoordenadaVector)
+                    break;   // sin control el segmento sale recto, como en el SVG
+                nuevo.controles[nuevo.nControles++] = QPointF(x, y);
+            }
+            trazo.puntos.append(nuevo);
+        }
+        if (conAncho > 0)
+            trazo.grosor *= sumaAncho / conAncho;
+        if (conOpacidad > 0)
+            trazo.opacidad *= sumaOpacidad / conOpacidad;
+        if (trazo.grosor > 0.0 && !trazo.puntos.isEmpty())
+            trazos->append(trazo);
+        i = fin;
+    }
+    return true;
+}
+
+/// Añadir al camino el segmento que va del punto de origen al destino, con los
+/// controles del origen. Si la curva prometía controles y no los hay, el
+/// segmento sale recto y el trazo se dibuja igual.
+void anadirSegmento(QPainterPath *camino, const PuntoVector &origen, const QPointF &destino,
+                    Curva curva)
+{
+    if (curva == CurvaQuadratica && origen.nControles >= 1) {
+        camino->quadTo(origen.controles[0].x(), origen.controles[0].y(),
+                       destino.x(), destino.y());
+    } else if (curva == CurvaCubica && origen.nControles >= 2) {
+        camino->cubicTo(origen.controles[0].x(), origen.controles[0].y(),
+                        origen.controles[1].x(), origen.controles[1].y(),
+                        destino.x(), destino.y());
+    } else {
+        camino->lineTo(destino.x(), destino.y());
+    }
+}
+
+/// Pintar los trazos sobre el lienzo de la capa. El pincel de CLIP STUDIO tiene
+/// forma, textura y mezclados propios que aquí no se pueden reproducir: cada
+/// trazo sale con punta y unión redondas, el grosor nominal del pincel y el
+/// color principal. Devuelve cuántos trazos se pintaron.
+int pintarTrazos(QPainter *pintor, const QVector<TrazoVector> &trazos)
+{
+    pintor->setRenderHint(QPainter::Antialiasing, true);
+    int pintados = 0;
+    for (const TrazoVector &trazo : trazos) {
+        const int alfa = int(qBound(0.0, trazo.opacidad, 1.0) * 255.0 + 0.5);
+        if (alfa <= 0)
+            continue;
+        QColor color = trazo.color;
+        color.setAlpha(alfa);
+        if (trazo.puntos.size() == 1) {
+            // Un trazo de un punto no tiene ningún segmento: es una gota, y se
+            // pinta como el círculo que reproduce su propio grosor.
+            const double radio = qMax(0.5, trazo.grosor / 2.0);
+            const QPointF c = trazo.puntos.first().posicion;
+            pintor->setPen(Qt::NoPen);
+            pintor->setBrush(color);
+            pintor->drawEllipse(c, radio, radio);
+            pintor->setBrush(Qt::NoBrush);
+            ++pintados;
+            continue;
+        }
+        QPainterPath camino;
+        camino.moveTo(trazo.puntos.first().posicion);
+        for (int k = 1; k < trazo.puntos.size(); ++k)
+            anadirSegmento(&camino, trazo.puntos[k - 1], trazo.puntos[k].posicion, trazo.curva);
+        if (trazo.cerrado) {
+            if (trazo.curva != CurvaRecta) {
+                anadirSegmento(&camino, trazo.puntos.last(),
+                               trazo.puntos.first().posicion, trazo.curva);
+            }
+            camino.closeSubpath();
+        }
+        QPen pena(color);
+        pena.setCapStyle(Qt::RoundCap);
+        pena.setJoinStyle(Qt::RoundJoin);
+        pena.setWidthF(trazo.grosor);
+        pintor->setPen(pena);
+        pintor->drawPath(camino);
+        ++pintados;
+    }
+    return pintados;
+}
+
+/// Si el lienzo no pasó del relleno con el que se empezó. El mipmap de una capa
+/// de trazos suele estar vacío —CLIP STUDIO lo rellena al rasterizar—, y
+/// entonces lo que hay que pintar son sus trazos, no lo que guarda el ráster.
+bool sinPintura(const QImage &pixels, QRgb relleno)
+{
+    for (int y = 0; y < pixels.height(); ++y) {
+        const QRgb *fila = reinterpret_cast<const QRgb *>(pixels.constScanLine(y));
+        for (int x = 0; x < pixels.width(); ++x) {
+            if (fila[x] != relleno)
+                return false;
+        }
+    }
+    return true;
 }
 
 // ---- la mezcla -------------------------------------------------------------
@@ -742,7 +1080,7 @@ bool load(Document &document, const QString &path, QString *error)
 
     const QString nombreArchivo = QFileInfo(path).completeBaseName();
 
-    Tabla canvas, capas, mipmaps, infoMipmap, offs, previews;
+    Tabla canvas, capas, mipmaps, infoMipmap, offs, previews, vectores;
     if (!leerTabla(db, QStringLiteral("Canvas"), &canvas, error))
         return false;
     if (!leerTabla(db, QStringLiteral("Layer"), &capas, error))
@@ -756,6 +1094,10 @@ bool load(Document &document, const QString &path, QString *error)
     // CanvasPreview es opcional: sin ella no hay rescate, pero el archivo puede
     // abrirse igual de bien.
     leerTabla(db, QStringLiteral("CanvasPreview"), &previews, nullptr);
+    // VectorObjectList tampoco es obligatoria: un dibujo todo de píxeles no la
+    // trae. Cuando existe, sus filas son las capas vectoriales que hay que
+    // pintar a mano.
+    leerTabla(db, QStringLiteral("VectorObjectList"), &vectores, nullptr);
 
     QStringList avisos = contenedor.avisos;
 
@@ -864,6 +1206,80 @@ bool load(Document &document, const QString &path, QString *error)
                             falla);
     };
 
+    // Los objetos vectoriales de cada capa, ordenados por su MainId, que es el
+    // orden en el que CLIP STUDIO los apila y el que hay que respetar al pintar.
+    QHash<qint64, QVector<int>> objetosDeCapa;
+    if (vectores.ordinal(QStringLiteral("LayerId")) >= 0
+        && vectores.ordinal(QStringLiteral("MainId")) >= 0) {
+        for (int f = 0; f < vectores.filas.size(); ++f) {
+            const qint64 idCapa = vectores.entero(vectores.filas[f],
+                                                  QStringLiteral("LayerId"));
+            if (idCapa != 0)
+                objetosDeCapa[idCapa].append(f);
+        }
+        for (auto it = objetosDeCapa.begin(); it != objetosDeCapa.end(); ++it) {
+            std::sort(it->begin(), it->end(), [&](int a, int b) {
+                return vectores.entero(vectores.filas[a], QStringLiteral("MainId"))
+                       < vectores.entero(vectores.filas[b], QStringLiteral("MainId"));
+            });
+        }
+    }
+
+    /// Pintar la capa vectorial `mainId` sobre un lienzo nuevo del tamaño del
+    /// dibujo. Sale false sin tocar `destino` si la capa no tiene objetos
+    /// vectoriales o si sus trazos no se pueden leer, con el motivo en `falla`
+    /// para el aviso; `nombre` solo se usa redactarlo.
+    auto pintarVector = [&](qint64 mainId, const QString &nombre, QImage *destino,
+                            QString *falla) -> bool {
+        const QVector<int> indices = objetosDeCapa.value(mainId);
+        if (indices.isEmpty())
+            return false;
+        if (indices.size() > kMaxObjetosVectorPorCapa) {
+            *falla = QStringLiteral("trae más de %1 objetos vectoriales")
+                         .arg(kMaxObjetosVectorPorCapa);
+            return false;
+        }
+        QVector<TrazoVector> trazos;
+        int sinEntender = 0;
+        for (int f : indices) {
+            const QString id = QString::fromLatin1(
+                vectores.campo(vectores.filas[f], QStringLiteral("VectorData")).comoBytes());
+            const auto externo = contenedor.externos.constFind(id);
+            if (externo == contenedor.externos.constEnd()) {
+                *falla = QStringLiteral("apunta a un externo que el contenedor no trae");
+                return false;
+            }
+            if (externo->second > kMaxBytesVector) {
+                *falla = QStringLiteral("sus trazos ocupan %1 bytes").arg(externo->second);
+                return false;
+            }
+            QString fallaCuerpo;
+            if (!leerTrazosVector(mapa.base() + externo->first, externo->second, &trazos,
+                                  &sinEntender, &fallaCuerpo)) {
+                *falla = fallaCuerpo;
+                return false;
+            }
+        }
+        QImage lienzo(ancho, alto, QImage::Format_ARGB32_Premultiplied);
+        lienzo.fill(Qt::transparent);
+        QPainter pintor(&lienzo);
+        const int pintados = pintarTrazos(&pintor, trazos);
+        pintor.end();
+        if (pintados == 0) {
+            *falla = sinEntender > 0
+                         ? QStringLiteral("sus %1 trazos usan una cabecera que no se "
+                                          "entiende").arg(sinEntender)
+                         : QStringLiteral("no trae ningún trazo que pintar");
+            return false;
+        }
+        if (sinEntender > 0)
+            avisos.append(QStringLiteral("Aviso: %1 trazo(s) de «%2» usan una cabecera de "
+                                         "otra versión de CLIP STUDIO y se pintan los "
+                                         "demás.").arg(sinEntender).arg(nombre));
+        *destino = lienzo;
+        return true;
+    };
+
     if (bytesCanal != 1) {
         avisos.append(QStringLiteral("Aviso: el dibujo guarda %1 bytes por canal (16 bits "
                                      "o CMYK), que este programa no pinta; se carga la "
@@ -892,7 +1308,8 @@ bool load(Document &document, const QString &path, QString *error)
     int contadas = 0;
 
     // Decodificar una capa que no es carpeta y meterla en el mazo. Devuelve su id
-    // del mazo si trajo ráster, y cero si no (vector, filtro, máscara, texto…).
+    // del mazo si trajo dibujo —de mosaicos o de trazos—, y cero si no (filtro,
+    // máscara, texto…).
     auto ponerCapa = [&](const QVector<SqlValue> &fila, qint64 padre) -> qint64 {
         const QString nombre = capas.texto(fila, QStringLiteral("LayerName"));
         const bool visible = (capas.entero(fila, QStringLiteral("LayerVisibility")) & 1) != 0;
@@ -931,6 +1348,33 @@ bool load(Document &document, const QString &path, QString *error)
             }
         } else if (falla.isEmpty()) {
             falla = motivoDeCapaSinRaster(capas, fila);
+        }
+
+        // Una capa con objetos vectoriales se pinta de sus trazos cuando el ráster
+        // no aporta nada: sin mipmap, o con el mipmap vacío que deja CLIP STUDIO
+        // antes de rasterizarla. Si el ráster sí tiene píxeles, manda él.
+        const qint64 idCapa = capas.entero(fila, QStringLiteral("MainId"));
+        if (objetosDeCapa.contains(idCapa)
+            && (!conRaster
+                || sinPintura(pixels, attr.relleno == 0 ? QRgb(0)
+                                                         : qRgba(255, 255, 255, 255)))) {
+            QImage dibujo;
+            QString fallaVector;
+            if (pintarVector(idCapa, nombre, &dibujo, &fallaVector)) {
+                pixels = dibujo;
+                conRaster = true;
+            } else if (!conRaster) {
+                if (!fallaVector.isEmpty())
+                    falla = fallaVector;
+                else if (falla.isEmpty())
+                    falla = motivoDeCapaSinRaster(capas, fila);
+            } else if (!fallaVector.isEmpty()) {
+                // El ráster se queda, pero está vacío y los trazos tampoco salieron:
+                // la capa entra en el mazo sin enseñar nada, y eso se dice.
+                avisos.append(QStringLiteral("Aviso: «%1» guarda trazos que no se pudieron "
+                                             "pintar (%2) y sale vacía.")
+                                  .arg(nombre, fallaVector));
+            }
         }
 
         if (conRaster) {

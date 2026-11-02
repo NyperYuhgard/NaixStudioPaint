@@ -16,12 +16,18 @@ class Document;
 /// píxeles de cada capa en chunks externos: mosaicos de 256x256 comprimidos con
 /// zlib, con el plano de alfa delante y luego B, G, R, X.
 ///
+/// Las capas de trazos no guardan píxeles, guardan el trazo: sus registros viven
+/// en otro chunk externo y se rasterizan aquí, con el pincel aproximado que
+/// describe el lector de referencia (punta redonda, grosor nominal del pincel por
+/// la media de los factores de presión, curva cuadrática o cúbica según los
+/// puntos de control de cada registro).
+///
 /// No convierte ni reemplaza el .clip: rellena un Document nuevo con las capas
 /// decodificadas y cada una se las arregla para guardarlo en .nsp después. Lo
 /// que el modelo no tiene (recortar capas, máscaras sin aplicar, modos de mezcla
-/// que no existen aquí, capas de vector o de texto) se deja de lado y se avisa;
-/// si el árbol o los mosaicos fallan, se cae al PNG aplanado que CLIP STUDIO
-/// guarda en la tabla CanvasPreview, que siempre es un rescate fiable.
+/// que no existen aquí, capas de texto) se deja de lado y se avisa; si el árbol
+/// o los mosaicos fallan, se cae al PNG aplanado que CLIP STUDIO guarda en la
+/// tabla CanvasPreview, que siempre es un rescate fiable.
 namespace ClipReader {
 
 bool load(Document &document, const QString &path, QString *error = nullptr);
