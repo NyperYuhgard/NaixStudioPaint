@@ -16,6 +16,10 @@ Document::Document(int width, int height, const QString &name)
     // sin él, y un documento sin mazo no existe.
     m_frames.append(Frame());
     addLayer(QStringLiteral("Fondo"));
+    // El fondo no es una acción que se pueda deshacer: deshacer hasta un
+    // documento sin capas no tiene a dónde volver, y el primer Ctrl+Z de la
+    // sesión se quedaba sin layers y sin documento.
+    m_undoStack.clear();
 }
 
 namespace {
@@ -1018,6 +1022,15 @@ Document::UndoState Document::snapshot() const
     // animación.
     state.frames = m_frames;
     state.currentFrame = m_currentFrame;
+    // Los vectores, en cambio, hay que despegarlos de verdad: comparten el
+    // array hasta que alguien escribe en él, y `capas()[i]` escribe. Mientras
+    // el historial apuntara al mismo array que el documento vivo, la herramienta
+    // que pintaba lo hacía también sobre su propio pasado y deshacer no
+    // encontraba nada que deshacer. Los píxeles siguen compartidos, que esos ya
+    // los despega el pintado cuando llegan.
+    state.frames.detach();
+    for (Frame &frame : state.frames)
+        frame.layers.detach();
     return state;
 }
 

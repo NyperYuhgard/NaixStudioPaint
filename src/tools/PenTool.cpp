@@ -6,22 +6,26 @@
 #include "core/Layer.h"
 #include "tools/ToolManager.h"
 
+#include <QCursor>
 #include <QLineF>
 #include <QPainter>
-#include <QPainterPath>
+#include <QPolygonF>
 
 namespace nsp {
 
 namespace {
 
-inline QPointF mid(const QPointF &a, const QPointF &b)
-{
-    return QPointF((a.x() + b.x()) / 2.0, (a.y() + b.y()) / 2.0);
-}
+/// Clic a esta distancia o menos del primer punto, medida en pantalla, se toma
+/// por «aquí se acaba el trazo», para no depender del teclado. En píxeles del
+/// widget, porque el radio de un blanco nunca depende del zoom del documento.
+constexpr qreal kRadioCerrar = 10.0;
 
-inline QPointF mirror(const QPointF &p, const QPointF &about)
+/// Desplazamiento de la capa activa: los eventos llegan en coordenadas de
+/// capa, pero el lienzo mide y pinta en coordenadas de documento.
+QPoint offsetCapa(const CanvasWidget *canvas)
 {
-    return QPointF(2.0 * about.x() - p.x(), 2.0 * about.y() - p.y());
+    Layer *layer = canvas->document()->activeLayer();
+    return layer ? layer->offset() : QPoint();
 }
 
 } // namespace
@@ -31,37 +35,28 @@ void PenTool::beginStroke(CanvasWidget *canvas, const ToolEvent &event)
     if (!canvas->document())
         return;
 
-    if (!m_active) {
-        m_active = true;
-        m_anchors.clear();
-        m_handles.clear();
-        m_anchors << event.pos;
-        m_handles << event.pos;
-        canvas->update();
-        return;
-    }
+    const QPointF punto = event.pos + QPointF(offsetCapa(canvas));
 
-    // Clic sobre el primer punto: cerrar y pintar.
-    if (m_anchors.size() >= 2 && QLineF(event.pos, m_anchors.first()).length() <= 10.0) {
+    // Clic sobre el primer punto: el trazo está acabado, se pinta.
+    if (m_points.size() >= 2
+        && QLineF(canvas->documentToWidget(punto),
+                  canvas->documentToWidget(m_points.first())).length()
+            <= kRadioCerrar) {
         commit(canvas);
-        m_active = false;
-        m_anchors.clear();
-        m_handles.clear();
+        m_points.clear();
         canvas->update();
         return;
     }
 
-    m_anchors << event.pos;
-    m_handles << event.pos;
+    m_points << punto;
     canvas->update();
 }
 
 void PenTool::continueStroke(CanvasWidget *canvas, const ToolEvent &event)
 {
-    if (!m_active || m_anchors.isEmpty())
-        return;
-    m_handles.last() = event.pos;
-    canvas->update();
+    Q_UNUSED(canvas)
+    Q_UNUSED(event)
+    // El arrastre no pinta ni mueve manijas: un punto por cada clic.
 }
 
 void PenTool::endStroke(CanvasWidget *canvas, const ToolEvent &event)
@@ -73,102 +68,124 @@ void PenTool::endStroke(CanvasWidget *canvas, const ToolEvent &event)
 bool PenTool::keyCommand(CanvasWidget *canvas, int key, Qt::KeyboardModifiers modifiers)
 {
     Q_UNUSED(modifiers)
-    if (!m_active)
+    if (m_points.isEmpty())
         return false;
     if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         commit(canvas);
-        m_active = false;
-        m_anchors.clear();
-        m_handles.clear();
+        m_points.clear();
         canvas->update();
         return true;
     }
     if (key == Qt::Key_Escape) {
-        m_active = false;
-        m_anchors.clear();
-        m_handles.clear();
+        m_points.clear();
         canvas->update();
         return true;
     }
     return false;
 }
 
+QPolygonF PenTool::smoothPolyline() const
+{
+    QPolygonF poligonal;
+    const int n = m_points.size();
+    if (n == 0)
+        return poligonal;
+
+    poligonal << m_points.first();
+    for (int i = 0; i + 1 < n; ++i) {
+        const QPointF &antes = m_points[qMax(0, i - 1)];
+        const QPointF &p = m_points[i];
+        const QPointF &q = m_points[i + 1];
+        const QPointF &despues = m_points[qMin(n - 1, i + 2)];
+        // Catmull-Rom vuelta cúbica: la tangente de cada punto apunta al vecino
+        // de enfrente, así la curva pasa por el punto sin pedir manijas.
+        const QPointF c1 = p + (q - antes) / 6.0;
+        const QPointF c2 = q - (despues - p) / 6.0;
+        // Cortado en trozos de unos cuatro píxeles, para que un trazo de todo
+        // el lienzo no salga más faceteado que una lazada corta.
+        const int pasos = qBound(4, int(QLineF(p, q).length() / 4.0), 32);
+        for (int k = 1; k <= pasos; ++k) {
+            const qreal t = k / qreal(pasos);
+            const qreal u = 1.0 - t;
+            poligonal << u * u * u * p + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * q;
+        }
+    }
+    return poligonal;
+}
+
 void PenTool::commit(CanvasWidget *canvas)
 {
-    Layer *layer = canvas->document()->activeLayer();
+    Document *doc = canvas->document();
+    if (!doc)
+        return;
+    Layer *layer = doc->activeLayer();
     if (!layer || layer->locked())
         return;
-    if (m_anchors.size() < 2)
+
+    const QPointF menosOffset = -QPointF(offsetCapa(canvas));
+    const QPolygonF curvado = smoothPolyline();
+    if (curvado.isEmpty())
         return;
 
-    canvas->document()->pushUndo();
+    doc->pushUndo();
 
-    ToolManager *tm = canvas->toolManager();
     StrokeRenderer renderer;
-    renderer.setSettings(tm->brushSettings());
+    renderer.setSettings(canvas->toolManager()->brushSettings());
     renderer.setSymmetry(canvas->symmetry());
     renderer.begin(layer->image());
-
-    QPointF prev = m_anchors.first();
-    for (int i = 0; i < m_anchors.size() - 1; ++i) {
-        const QPointF p0 = m_anchors[i];
-        const QPointF p1 = m_anchors[i + 1];
-        const bool curved = m_handles[i] != p0;
-        const QPointF c1 = curved ? m_handles[i] : p0;
-        const QPointF c2 = curved ? mirror(m_handles[i], p1) : p1;
-
-        constexpr int samples = 40;
-        for (int k = 1; k <= samples; ++k) {
-            const qreal t = k / qreal(samples);
-            const qreal u = 1.0 - t;
-            const QPointF pt(u * u * u * p0.x() + 3 * u * u * t * c1.x()
-                                 + 3 * u * t * t * c2.x() + t * t * t * p1.x(),
-                             u * u * u * p0.y() + 3 * u * u * t * c1.y()
-                                 + 3 * u * t * t * c2.y() + t * t * t * p1.y());
-            renderer.strokeSegment(prev, pt, 1.0, 1.0);
-            prev = pt;
+    if (curvado.size() == 1) {
+        // Un solo punto no tiene ninguna curva que muestrear: es una gota.
+        renderer.dabAt(curvado.first() + menosOffset, 1.0);
+    } else {
+        QPointF prev = curvado.first() + menosOffset;
+        for (int k = 1; k < curvado.size(); ++k) {
+            const QPointF siguiente = curvado[k] + menosOffset;
+            renderer.strokeSegment(prev, siguiente, 1.0, 1.0);
+            prev = siguiente;
         }
     }
     renderer.end();
-    canvas->update();
+    // Nada de esto pasa por el arrastre, así que nadie ha invalidado el
+    // aplanado: sin el aviso el trazo pintado no aparecería hasta el próximo
+    // clic en el lienzo.
+    canvas->notifyDocumentChanged();
 }
 
 void PenTool::drawOverlay(QPainter *painter, const CanvasWidget *canvas) const
 {
-    if (!m_active || m_anchors.isEmpty())
+    if (m_points.isEmpty())
         return;
 
+    QPolygonF anclas;
+    for (const QPointF &p : m_points)
+        anclas << canvas->documentToWidget(p);
+    const QPolygonF curvado = smoothPolyline();
+    QPolygonF enWidget;
+    for (const QPointF &p : curvado)
+        enWidget << canvas->documentToWidget(p);
+
     painter->save();
-    QPainterPath path;
-    const QPointF firstW = canvas->documentToWidget(m_anchors.first());
-    path.moveTo(firstW);
-    for (int i = 0; i < m_anchors.size(); ++i) {
-        const QPointF a = canvas->documentToWidget(m_anchors[i]);
-        const QPointF h = canvas->documentToWidget(m_handles[i]);
-        if (i + 1 < m_anchors.size()) {
-            const QPointF n = canvas->documentToWidget(m_anchors[i + 1]);
-            const bool curved = m_handles[i] != m_anchors[i];
-            const QPointF c1 = curved ? h : a;
-            const QPointF c2 = curved ? canvas->documentToWidget(mirror(m_handles[i], m_anchors[i + 1])) : n;
-            path.cubicTo(c1, c2, n);
-        }
-    }
+    painter->setRenderHint(QPainter::Antialiasing, true);
+
+    const QPointF cursor = canvas->mapFromGlobal(QCursor::pos());
+
+    // Hilo desde el último punto hasta el puntero: lo que saldría si acabara.
+    painter->setPen(QPen(QColor(80, 160, 255, 150), 1.0, Qt::DashLine));
+    painter->drawLine(enWidget.last(), cursor);
 
     painter->setPen(QPen(QColor(80, 160, 255), 1.0));
     painter->setBrush(Qt::NoBrush);
-    painter->drawPath(path);
+    painter->drawPolyline(enWidget);
 
-    // Anclas y manijas.
-    for (int i = 0; i < m_anchors.size(); ++i) {
-        const QPointF a = canvas->documentToWidget(m_anchors[i]);
-        const QPointF h = canvas->documentToWidget(m_handles[i]);
-        painter->setPen(QPen(QColor(255, 255, 255, 200), 1.0, Qt::DashLine));
-        painter->drawLine(a, h);
-        painter->setPen(Qt::NoPen);
-        painter->setBrush(QColor(80, 160, 255));
-        painter->drawRect(QRectF(a.x() - 3, a.y() - 3, 6, 6));
-        painter->setBrush(Qt::white);
-        painter->drawEllipse(h, 2.5, 2.5);
+    // Anclas. La primera se rellena cuando el puntero la tiene encima, que es
+    // el gesto de dar el trazo por terminado.
+    const bool cerca_del_inicio
+        = m_points.size() >= 2 && QLineF(cursor, anclas.first()).length() <= kRadioCerrar;
+    for (int i = 0; i < anclas.size(); ++i) {
+        const QPointF &a = anclas[i];
+        painter->setPen(QPen(QColor(255, 255, 255, 200), 1.0));
+        painter->setBrush(i == 0 && cerca_del_inicio ? QColor(80, 160, 255) : QColor(30, 30, 32));
+        painter->drawRect(QRectF(a.x() - 3.5, a.y() - 3.5, 7.0, 7.0));
     }
     painter->restore();
 }

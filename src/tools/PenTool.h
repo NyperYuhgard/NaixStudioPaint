@@ -3,13 +3,14 @@
 #include "tools/Tool.h"
 
 #include <QPointF>
+#include <QPolygonF>
 #include <QVector>
 
 namespace nsp {
 
-/// Pluma de curvas Bézier: clic coloca un punto, arrastrar ajusta la manija
-/// de salida, Enter cierra el trazo (se pinta con el pincel activo),
-/// Esc cancela. Sin arrastrar entre clics se trazan rectas.
+/// Pluma de puntos: cada clic deja un ancla y la curva pasa suave por todas
+/// ellas, sin manijas que arrastrar. Enter —o un clic sobre el primer punto—
+/// pinta el trazo con el pincel activo; Esc lo descarta.
 class PenTool : public Tool {
 public:
     PenTool() = default;
@@ -25,10 +26,11 @@ public:
 
 private:
     void commit(CanvasWidget *canvas);
+    /// La curva que pasa por los puntos puestos, cortada en trozos rectos, en
+    /// coordenadas de documento.
+    QPolygonF smoothPolyline() const;
 
-    QVector<QPointF> m_anchors;
-    QVector<QPointF> m_handles;
-    bool m_active = false;
+    QVector<QPointF> m_points;
 };
 
 } // namespace nsp

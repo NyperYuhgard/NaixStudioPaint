@@ -317,7 +317,7 @@ void MainWindow::createActions()
                             Icons::liquify());
     m_actions.pen = add(QStringLiteral("Pluma"), &MainWindow::onSetPenTool,
                         QKeySequence(QStringLiteral("P")),
-                        QStringLiteral("Pluma (P) — curvas Bézier, Enter pinta"),
+                        QStringLiteral("Pluma (P) — un punto por clic, Enter pinta"),
                         Icons::pen());
     m_actions.cloneStamp = add(QStringLiteral("Clonar"), &MainWindow::onSetCloneStampTool,
                                QKeySequence(QStringLiteral("C")),
@@ -356,9 +356,11 @@ void MainWindow::createActions()
                               QKeySequence(Qt::Key_Tab),
                               QStringLiteral("Ocultar/mostrar toda la interfaz (Tab)"));
 
+    // Sin atajo propio: el Esc lo lleva el lienzo a la herramienta activa, y
+    // su caída, cuando nadie lo consume, es limpiar la selección. Poner aquí el
+    // mismo Esc dejaba los dos sin disparar, por ambiguos.
     m_actions.clearSelection = add(QStringLiteral("Quitar selección"), &MainWindow::onClearSelection,
-                                   QKeySequence(Qt::Key_Escape),
-                                   QStringLiteral("Limpiar la selección actual"));
+                                   QKeySequence(), QStringLiteral("Limpiar la selección actual"));
 
     m_actions.invertSelection = add(QStringLiteral("Invertir selección"),
                                     &MainWindow::onInvertSelection,
