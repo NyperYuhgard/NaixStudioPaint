@@ -1,0 +1,76 @@
+# NaixStudioPaint
+
+Aplicación de dibujo para tableta gráfica, desarrollada en C++17 con Qt 6. El proyecto está en desarrollo activo y su formato nativo es `.nsp`.
+
+## Funcionalidades
+
+- Capas con opacidad, modos de mezcla, carpetas, visibilidad y bloqueo.
+- Herramientas de dibujo y edición: pincel, borrador, relleno, degradado, pluma, tampón de clonar, difuminado, licuado, mover, selección (rectángulo, lazo y varita mágica), mano, zoom y cuentagotas.
+- Guías de perspectiva y simetría, estabilizador de trazo y opciones de pincel.
+- Animación por fotogramas: línea de tiempo, reproducción, papel cebolla y control de FPS/exposición.
+- Exportación de animación a GIF, secuencia de PNG y MP4.
+
+## Formatos
+
+- **`.nsp`**: formato nativo del proyecto (contenedor ZIP con `project.json` y una imagen PNG por capa).
+- **Apertura (experimental)**: `.kra` (Krita), `.clip` (CLIP STUDIO PAINT) y `.gif` animado.
+
+Los archivos abiertos desde formatos experimentales se cargan como un documento nuevo, sin modificar el archivo original.
+
+## Requisitos (Linux)
+
+Para compilar en Debian/Ubuntu se necesitan un compilador C++17, CMake y las librerías de desarrollo de Qt 6:
+
+```bash
+sudo apt install cmake g++ make pkgconf qt6-base-dev qt6-svg-dev qt6-svg-plugins
+```
+
+- `qt6-svg-plugins` es necesario para que la interfaz cargue los iconos SVG.
+- `ffmpeg` es opcional y solo se usa para exportar MP4. GIF y secuencia PNG no lo requieren.
+
+## Compilación (Linux)
+
+```bash
+cmake -B build -S .
+cmake --build build -j2
+./build/NaixStudioPaint
+```
+
+Se recomienda `-j2` porque el enlace con Qt Widgets puede consumir bastante memoria.
+
+## Compilación cruzada para Windows (MinGW)
+
+El script `build-windows.sh` compila el proyecto desde Linux usando MinGW-w64 y una instalación de Qt 6 para MinGW.
+
+Dependencias:
+
+```bash
+sudo apt install cmake g++-mingw-w64-x86-64
+```
+
+Compilación:
+
+```bash
+export QT_PATH=/ruta/al/Qt/6.8.2/mingw_64
+./build-windows.sh
+```
+
+El ejecutable se genera en `build-windows/NaixStudioPaint.exe`. Para desplegar dependencias y generar el paquete:
+
+```bash
+./deploy-windows.sh
+./package-windows.sh
+```
+
+## Uso
+
+```bash
+./build/NaixStudioPaint [archivo]
+```
+
+Se puede abrir un archivo `.nsp` (o un formato compatible) desde la interfaz o pasándolo como argumento al iniciar.
+
+## Limitaciones conocidas
+
+- La apertura de `.kra`, `.clip` y `.gif` es experimental; algunos contenidos pueden no importarse por completo.
+- La exportación a MP4 requiere `ffmpeg` instalado o configurado en Preferencias.
