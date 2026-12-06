@@ -71,9 +71,18 @@ void FillTool::beginStroke(CanvasWidget *canvas, const ToolEvent &event)
             stack.push(QPoint(nx, ny));
     };
 
+    const bool alphaLocked = layer->alphaLocked();
     while (!stack.isEmpty()) {
         const QPoint p = stack.pop();
-        img.setPixel(p.x(), p.y(), target);
+        if (alphaLocked) {
+            // Con alfa bloqueado solo cambia el color; la transparencia se queda.
+            const int a = qAlpha(img.pixel(p.x(), p.y()));
+            img.setPixel(p.x(), p.y(),
+                         qRgba(fillColor.red() * a / 255, fillColor.green() * a / 255,
+                               fillColor.blue() * a / 255, a));
+        } else {
+            img.setPixel(p.x(), p.y(), target);
+        }
         tryPush(p.x() + 1, p.y());
         tryPush(p.x() - 1, p.y());
         tryPush(p.x(), p.y() + 1);

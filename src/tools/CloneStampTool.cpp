@@ -106,6 +106,8 @@ void CloneStampTool::cloneSegment(CanvasWidget *canvas, const QPointF &a, const 
 
         QPainter pl(&work);
         pl.setOpacity(stepOp);
+        if (layer->alphaLocked())
+            pl.setCompositionMode(QPainter::CompositionMode_SourceAtop);
         pl.drawImage(dstInt.topLeft(), blob);
         pl.end();
     }

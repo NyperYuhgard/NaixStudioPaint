@@ -332,7 +332,7 @@ QPolygonF Document::floatingCurrentOutline() const
 bool Document::beginFloating()
 {
     Layer *layer = activeLayer();
-    if (!layer || layer->locked() || !m_hasSelection)
+    if (!layer || layer->locked() || layer->alphaLocked() || !m_hasSelection)
         return false;
 
     const QPolygonF outline = m_selectionOutline;
@@ -934,11 +934,41 @@ void Document::paintRange(QPainter &p, const QVector<Layer> &deck, int from, int
         const Layer &entry = deck[i];
         if (!entry.isFolder()) {
             if (entry.opacity() > 0.0 && effectivelyVisibleIn(deck, i)) {
-                p.setOpacity(entry.opacity());
-                p.setCompositionMode(compositionOf(entry.blendMode()));
-                p.drawImage(entry.offset(), entry.image());
-                p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-                p.setOpacity(1.0);
+                if (entry.clipped()) {
+                    QImage mask(m_width, m_height, QImage::Format_ARGB32_Premultiplied);
+                    mask.fill(Qt::transparent);
+                    for (int b = i - 1; b >= from; --b) {
+                        const Layer &below = deck[b];
+                        if (below.isFolder())
+                            continue;
+                        QPainter mp(&mask);
+                        mp.setOpacity(below.opacity());
+                        mp.drawImage(below.offset(), below.image());
+                        mp.end();
+                        break;
+                    }
+
+                    QImage tmp(m_width, m_height, QImage::Format_ARGB32_Premultiplied);
+                    tmp.fill(Qt::transparent);
+                    {
+                        QPainter tp(&tmp);
+                        tp.drawImage(entry.offset(), entry.image());
+                        tp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+                        tp.drawImage(0, 0, mask);
+                        tp.end();
+                    }
+                    p.setOpacity(entry.opacity());
+                    p.setCompositionMode(compositionOf(entry.blendMode()));
+                    p.drawImage(0, 0, tmp);
+                    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                    p.setOpacity(1.0);
+                } else {
+                    p.setOpacity(entry.opacity());
+                    p.setCompositionMode(compositionOf(entry.blendMode()));
+                    p.drawImage(entry.offset(), entry.image());
+                    p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                    p.setOpacity(1.0);
+                }
             }
             ++i;
             continue;
@@ -965,6 +995,13 @@ void Document::paintRange(QPainter &p, const QVector<Layer> &deck, int from, int
             QPainter bp(&buffer);
             paintRange(bp, deck, i + 1, end);
             bp.end();
+        }
+        if (entry.clipped()) {
+            QImage *dest = static_cast<QImage *>(p.device());
+            QPainter mp(&buffer);
+            mp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+            mp.drawImage(0, 0, *dest);
+            mp.end();
         }
         p.setOpacity(entry.opacity());
         p.setCompositionMode(compositionOf(entry.blendMode()));

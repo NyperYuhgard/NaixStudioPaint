@@ -36,7 +36,9 @@ enum Role {
     TagRole = Qt::UserRole + 4,
     VisibleRole = Qt::UserRole + 5,
     FolderRole = Qt::UserRole + 6,
-    DepthRole = Qt::UserRole + 7
+    DepthRole = Qt::UserRole + 7,
+    AlphaLockedRole = Qt::UserRole + 8,
+    ClippedRole = Qt::UserRole + 9
 };
 
 /// Ancho de las tres columnas: el ojo, la miniatura y el nombre. La lista no
@@ -235,14 +237,29 @@ public:
             hueco.setWidth(kAnchoFlecha);
             dibujarFlecha(p, hueco, tinta, fila->isExpanded());
         }
+        int right = option.rect.right() - 17;
         if (index.data(LockedRole).toBool()) {
-            const QRect hueco(QPoint(option.rect.right() - 17, option.rect.center().y() - 7),
-                              QSize(14, 14));
+            const QRect hueco(QPoint(right, option.rect.center().y() - 7), QSize(14, 14));
             if (opt.state & QStyle::State_Selected)
                 p->drawPixmap(hueco.topLeft(), tenir(Icons::lock(), hueco.size(),
                                                      opt.palette.color(QPalette::HighlightedText)));
             else
                 Icons::lock().paint(p, hueco);
+            right -= 16;
+        }
+        if (index.data(AlphaLockedRole).toBool()) {
+            // Marca de alfa bloqueado.
+            const QRect hueco(QPoint(right, option.rect.center().y() - 7), QSize(14, 14));
+            p->save();
+            const QColor tinta = (opt.state & QStyle::State_Selected)
+                                     ? opt.palette.color(QPalette::HighlightedText)
+                                     : opt.palette.color(QPalette::WindowText);
+            p->setPen(QPen(tinta, 1.0));
+            p->setBrush(Qt::NoBrush);
+            p->drawRect(hueco.adjusted(2, 2, -2, -2));
+            p->drawLine(hueco.left() + 4, hueco.top() + 5, hueco.right() - 4, hueco.top() + 5);
+            p->drawLine(hueco.left() + 7, hueco.top() + 2, hueco.left() + 7, hueco.bottom() - 2);
+            p->restore();
         }
     }
 
@@ -509,6 +526,8 @@ void LayerDock::rellenar(QTreeWidgetItem *item, int index, int profundidad)
         item->setData(columna, IndexRole, index);
         item->setData(columna, IdRole, layer.id());
         item->setData(columna, LockedRole, layer.locked());
+        item->setData(columna, AlphaLockedRole, layer.alphaLocked());
+        item->setData(columna, ClippedRole, layer.clipped());
         item->setData(columna, TagRole, layer.tag());
         item->setData(columna, VisibleRole, layer.visible());
         item->setData(columna, FolderRole, layer.isFolder());
@@ -525,6 +544,10 @@ void LayerDock::rellenar(QTreeWidgetItem *item, int index, int profundidad)
         info += QStringLiteral(" · oculta");
     if (layer.locked())
         info += QStringLiteral(" · bloqueada");
+    if (layer.alphaLocked())
+        info += QStringLiteral(" · alfa bloqueado");
+    if (layer.clipped())
+        info += QStringLiteral(" · recorte a inferior");
     if (layer.isFolder() && layer.passThrough())
         info += QStringLiteral(" · paso directo");
     info += QStringLiteral(" · %1%").arg(qRound(layer.opacity() * 100));
@@ -996,6 +1019,33 @@ void LayerDock::showMenu(const QPoint &pos)
             return;
         m_document->pushUndo();
         l->setLocked(!l->locked());
+        refresh();
+        emit documentChanged();
+    });
+
+    QAction *bloquearAlfa = menu.addAction(capa->alphaLocked()
+                                               ? QStringLiteral("Desbloquear alfa")
+                                               : QStringLiteral("Bloquear alfa"));
+    connect(bloquearAlfa, &QAction::triggered, this, [this, index] {
+        Layer *l = m_document->layerAt(index);
+        if (!l)
+            return;
+        m_document->pushUndo();
+        l->setAlphaLocked(!l->alphaLocked());
+        refresh();
+        emit documentChanged();
+    });
+
+    QAction *recortar = menu.addAction(capa->clipped()
+                                           ? QStringLiteral("Quitar recorte a inferior")
+                                           : QStringLiteral("Recortar a capa inferior"));
+    recortar->setEnabled(!esCarpeta && index > 0 && !m_document->layers()[index - 1].isFolder());
+    connect(recortar, &QAction::triggered, this, [this, index] {
+        Layer *l = m_document->layerAt(index);
+        if (!l)
+            return;
+        m_document->pushUndo();
+        l->setClipped(!l->clipped());
         refresh();
         emit documentChanged();
     });

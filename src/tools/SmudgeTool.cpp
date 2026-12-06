@@ -135,7 +135,10 @@ void SmudgeTool::smearSegment(CanvasWidget *canvas, const QPointF &a, const QPoi
         const QPointF target = srcInt.topLeft() + stepDelta;
         QPainter pl(&work);
         pl.setOpacity(stepOp);
-        pl.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        if (layer->alphaLocked())
+            pl.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+        else
+            pl.setCompositionMode(QPainter::CompositionMode_SourceOver);
         pl.drawImage(target, blob);
         pl.end();
     }

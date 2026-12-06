@@ -132,6 +132,7 @@ void PenTool::commit(CanvasWidget *canvas)
     StrokeRenderer renderer;
     renderer.setSettings(canvas->toolManager()->brushSettings());
     renderer.setSymmetry(canvas->symmetry());
+    renderer.setAlphaLocked(layer->alphaLocked());
     renderer.begin(layer->image());
     if (curvado.size() == 1) {
         // Un solo punto no tiene ninguna curva que muestrear: es una gota.

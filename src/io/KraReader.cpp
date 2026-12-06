@@ -289,6 +289,7 @@ struct KraLayerSpec {
     int y = 0;
     bool visible = true;
     bool locked = false;
+    bool clipped = false;
     bool selected = false;
     /// 0 para las de arriba del todo; las de un grupo valen uno más que él. Lo
     /// apunta el parser porque es lo único que hace falta para reconstruir el
@@ -334,10 +335,7 @@ void ordenDelMazo(const QVector<KraLayerSpec> &specs, int desde, int fin, int pa
 
 /// Krita guarda en `channelflags` un 1 por cada canal activo de la capa, en el
 /// mismo orden que los canales del colorspace. Con RGBA el último carácter es
-/// el alfa, y cuando está a 0 el usuario le ha bloqueado el alfa a la capa:
-/// Krita la deja fuera de su propio aplanado. Probado contra mergedimage.png
-/// en los veinte proyectos de prueba: importar esas capas tal cual sube el
-/// desacuerdo del 2 % al 98 %, así que se omiten y se avisa.
+/// el alfa; cuando vale 0, la capa tiene el alfa bloqueado.
 bool alphaBloqueadoEnKrita(const KraLayerSpec &spec)
 {
     return spec.channelFlags.size() == 4
@@ -366,6 +364,7 @@ KraLayerSpec readLayerAttrs(const QXmlStreamAttributes &a)
     spec.y = attr("y", QStringLiteral("0")).toInt();
     spec.visible = attr("visible", QStringLiteral("1")) == QLatin1String("1");
     spec.locked = attr("locked", QStringLiteral("0")) == QLatin1String("1");
+    spec.clipped = attr("clipped", QStringLiteral("0")) == QLatin1String("1");
     spec.selected = attr("selected", QStringLiteral("0")) == QLatin1String("1");
     return spec;
 }
@@ -549,7 +548,6 @@ bool load(Document &document, const QString &path, QString *error)
     QVector<qint64> idDelSpec(total, 0);
     int decoded = 0;
     qint64 activoId = 0;
-    QStringList omitidas;
     QStringList aproximadas;
     for (int i : orden) {
         const KraLayerSpec &spec = specs[i];
@@ -578,21 +576,18 @@ bool load(Document &document, const QString &path, QString *error)
         }
         if (spec.nodeType != QLatin1String("paintlayer") || spec.filename.isEmpty())
             continue; // vectoriales, máscaras y texto: por ahora se ignoran.
-        if (alphaBloqueadoEnKrita(spec)) {
-            omitidas.append(spec.name);
-            if (qEnvironmentVariableIsSet("NSP_KRA_DEBUG"))
-                qWarning("kra-debug   capa '%s' (%s) omitida: canales restringidos %s",
-                         spec.name.toUtf8().constData(), spec.filename.toUtf8().constData(),
-                         spec.channelFlags.toUtf8().constData());
-            continue;
-        }
+        const bool alphaLocked = alphaBloqueadoEnKrita(spec);
         QImage layerImage;
         QString why;
         const QByteArray payload =
             zip.read(docName + QStringLiteral("/layers/") + spec.filename);
-        const QByteArray defaultPixel =
+        QByteArray defaultPixel =
             zip.read(docName + QStringLiteral("/layers/") + spec.filename
                      + QStringLiteral(".defaultpixel"));
+        // En capas con alfa bloqueado, fuera de las teselas el store puede traer
+        // color opaco residual; el fondo se toma transparente.
+        if (alphaLocked)
+            defaultPixel = QByteArray(4, '\0');
         if (payload.isEmpty()
             || !decodeTileStore(payload, defaultPixel, width, height, spec.x, spec.y,
                                 &layerImage, &why)) {
@@ -611,6 +606,8 @@ bool load(Document &document, const QString &path, QString *error)
         layer.setOpacity(spec.opacity / 255.0);
         layer.setVisible(spec.visible);
         layer.setLocked(spec.locked);
+        layer.setAlphaLocked(alphaLocked);
+        layer.setClipped(spec.clipped);
         bool conEquivalente = true;
         const BlendMode modo = blendFromKrita(spec.compositeOp, &conEquivalente);
         if (!conEquivalente && spec.visible)
@@ -627,13 +624,6 @@ bool load(Document &document, const QString &path, QString *error)
 
     if (decoded == 0)
         return loadFlatFallback(document, zip, docName, width, height, error);
-
-    if (!omitidas.isEmpty() && error)
-        *error = QStringLiteral("Aviso: Krita tenía %1 capa(s) con el canal alfa "
-                                "bloqueado (%2), que no pinta en su propio "
-                                "aplanado, así que tampoco se importaron.\n%3")
-                     .arg(omitidas.size())
-                     .arg(omitidas.join(QStringLiteral(", ")), *error);
 
     if (!aproximadas.isEmpty() && error)
         *error = QStringLiteral("Aviso: %1 capa(s) usan un modo de mezcla que "

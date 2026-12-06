@@ -20,6 +20,7 @@ void BrushTool::startRenderer(CanvasWidget *canvas, const ToolEvent &event)
     BrushSettings settings = tm->brushSettings();
     m_renderer.setEraser(eraserMode());
     m_renderer.setSettings(settings);
+    m_renderer.setAlphaLocked(layer->alphaLocked());
 
     // El renderer pinta sobre el buffer de la capa; las coordenadas de
     // documento son las coordenadas de píxel del buffer.

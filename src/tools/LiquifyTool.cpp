@@ -102,7 +102,25 @@ void LiquifyTool::warpStep(CanvasWidget *canvas, const QPointF &a, const QPointF
                 if (srcX < bounds.left() || srcX > bounds.right()
                     || srcY < bounds.top() || srcY > bounds.bottom())
                     continue;
-                row[x] = region.pixel(srcX - bounds.left(), srcY - bounds.top());
+                const QRgb src = region.pixel(srcX - bounds.left(), srcY - bounds.top());
+                if (layer->alphaLocked()) {
+                    const int a = qAlpha(row[x]);
+                    if (a == 0) {
+                        row[x] = 0;
+                    } else {
+                        const int sa = qAlpha(src);
+                        if (sa == 0) {
+                            continue;
+                        } else {
+                            // src está premultiplicado: des-premultiplica y re-premultiplica al alfa destino.
+                            row[x] = qRgba(qRed(src) * 255 / sa * a / 255,
+                                           qGreen(src) * 255 / sa * a / 255,
+                                           qBlue(src) * 255 / sa * a / 255, a);
+                        }
+                    }
+                } else {
+                    row[x] = src;
+                }
             }
         }
     }

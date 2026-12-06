@@ -94,6 +94,10 @@ QJsonObject layerToJson(const Layer &layer, int index, int version)
     layerObj.insert(QStringLiteral("visible"), layer.visible());
     layerObj.insert(QStringLiteral("blendMode"), blendModeToInt(layer.blendMode()));
     layerObj.insert(QStringLiteral("locked"), layer.locked());
+    if (layer.alphaLocked())
+        layerObj.insert(QStringLiteral("alphaLocked"), true);
+    if (layer.clipped())
+        layerObj.insert(QStringLiteral("clipped"), true);
     const QPoint off = layer.offset();
     layerObj.insert(QStringLiteral("offset"), QJsonArray({ off.x(), off.y() }));
     // La carpeta se describe con su identificador y el de quien la contiene; la
@@ -155,6 +159,8 @@ struct DeckReader {
             layer.setVisible(layerObj.value(QStringLiteral("visible")).toBool(true));
             layer.setBlendMode(blendModeFromInt(layerObj.value(QStringLiteral("blendMode")).toInt()));
             layer.setLocked(layerObj.value(QStringLiteral("locked")).toBool(false));
+            layer.setAlphaLocked(layerObj.value(QStringLiteral("alphaLocked")).toBool(false));
+            layer.setClipped(layerObj.value(QStringLiteral("clipped")).toBool(false));
             layer.setTag(QColor(layerObj.value(QStringLiteral("tag")).toString()));
 
             const QJsonArray off = layerObj.value(QStringLiteral("offset")).toArray();

@@ -138,10 +138,17 @@ void StrokeRenderer::paintDabRaw(const QPointF &center, qreal radius, qreal pres
     const qreal flow = m_settings.flow();
     const qreal opacity = m_settings.opacity() * alphaScale * flow;
 
+    // Con alfa bloqueado el borrador no puede quitar transparencia.
+    if (m_eraser && m_alphaLocked)
+        return;
+
     // En modo goma, cada dab resta alpha del destino con DestinationOut,
     // que respeta tanto la forma suave de la brocha como la opacidad.
+    // Con alfa bloqueado, pintar solo cambia color donde ya hay opacidad.
     if (m_eraser)
         m_painter->setCompositionMode(QPainter::CompositionMode_DestinationOut);
+    else if (m_alphaLocked)
+        m_painter->setCompositionMode(QPainter::CompositionMode_SourceAtop);
 
     QSizeF brushSize(m_brush.width(), m_brush.height());
     QSizeF targetSize(effectiveRadius * 2.0 + 2.0, effectiveRadius * 2.0 + 2.0);
@@ -155,7 +162,7 @@ void StrokeRenderer::paintDabRaw(const QPointF &center, qreal radius, qreal pres
     m_painter->restore();
     m_painter->setOpacity(1.0);
 
-    if (m_eraser)
+    if (m_eraser || m_alphaLocked)
         m_painter->setCompositionMode(QPainter::CompositionMode_SourceOver);
 }
 

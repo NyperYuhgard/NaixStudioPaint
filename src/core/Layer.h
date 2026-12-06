@@ -78,6 +78,15 @@ public:
     bool locked() const { return m_locked; }
     void setLocked(bool locked) { m_locked = locked; }
 
+    /// Bloqueo de alfa: conserva la transparencia de la capa al pintar.
+    bool alphaLocked() const { return m_alphaLocked; }
+    void setAlphaLocked(bool locked) { m_alphaLocked = locked; }
+
+    /// Recorte a la capa de abajo: solo se ve donde la capa inmediatamente
+    /// inferior tiene alfa.
+    bool clipped() const { return m_clipped; }
+    void setClipped(bool clipped) { m_clipped = clipped; }
+
     QPoint offset() const { return m_offset; }
     void setOffset(const QPoint &offset) { m_offset = offset; }
 
@@ -94,6 +103,8 @@ private:
     qreal m_opacity = 1.0;
     BlendMode m_blendMode = BlendMode::Normal;
     bool m_locked = false;
+    bool m_alphaLocked = false;
+    bool m_clipped = false;
     QPoint m_offset;
     qint64 m_revision = 0;
 };

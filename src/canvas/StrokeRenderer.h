@@ -27,6 +27,11 @@ public:
     void setEraser(bool eraser) { m_eraser = eraser; }
     bool isEraser() const { return m_eraser; }
 
+    /// Con alfa bloqueado solo cambia el color: la transparencia de la capa
+    /// no se toca (como en Krita).
+    void setAlphaLocked(bool locked) { m_alphaLocked = locked; }
+    bool isAlphaLocked() const { return m_alphaLocked; }
+
     /// Simetría espejo/radial aplicada a cada dab. El centro debe estar
     /// en las mismas coordenadas que los puntos de trazo (buffer).
     void setSymmetry(const SymmetrySettings &symmetry) { m_symmetry = symmetry; }
@@ -62,6 +67,7 @@ private:
     QPainter *m_painter = nullptr;
     bool m_active = false;
     bool m_eraser = false;
+    bool m_alphaLocked = false;
 };
 
 } // namespace nsp

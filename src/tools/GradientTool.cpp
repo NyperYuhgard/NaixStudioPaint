@@ -66,6 +66,8 @@ void GradientTool::paintGradient(CanvasWidget *canvas, const QPointF &start, con
 
     QPainter p(&img);
     p.setClipRect(m_clipRect);
+    if (layer->alphaLocked())
+        p.setCompositionMode(QPainter::CompositionMode_SourceAtop);
     if (radial) {
         const qreal radius = qMax<qreal>(1.0, QLineF(start, end).length());
         QRadialGradient g(start, radius);
