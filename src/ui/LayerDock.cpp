@@ -162,6 +162,14 @@ public:
     {
     }
 
+    QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option,
+                          const QModelIndex &index) const override
+    {
+        if (index.column() != 2)
+            return nullptr;
+        return QStyledItemDelegate::createEditor(parent, option, index);
+    }
+
     void paint(QPainter *p, const QStyleOptionViewItem &option,
                const QModelIndex &index) const override
     {
@@ -534,6 +542,7 @@ void LayerDock::rellenar(QTreeWidgetItem *item, int index, int profundidad)
         item->setData(columna, DepthRole, profundidad);
     }
     item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicatorWhenChildless);
+    item->setFlags(item->flags() | Qt::ItemIsEditable);
     item->setText(2, layer.name());
     item->setIcon(1, thumbnail(layer.id(), layer.visible()));
     item->setToolTip(0, QStringLiteral("Clic en el ojo para ocultar o mostrar"));
