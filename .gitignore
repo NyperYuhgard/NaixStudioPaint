@@ -2,3 +2,6 @@ build/
 build-windows/
 # El paquete de Windows desplegado a mano: el exe y las DLLs de Qt no son fuente.
 NaixStudioWindows/
+tools/appimage/
+dist/
+build-appimage/

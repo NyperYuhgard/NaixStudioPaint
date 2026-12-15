@@ -117,7 +117,13 @@ set(HEADERS
     third_party/miniz/miniz.h
 )
 
-add_executable(NaixStudioPaint ${SOURCES} ${HEADERS} icons.qrc)
+set(APP_RESOURCES icons.qrc resources/app.qrc)
+
+if(WIN32)
+    list(APPEND APP_RESOURCES resources/naixstudiopaint.rc)
+endif()
+
+add_executable(NaixStudioPaint ${SOURCES} ${HEADERS} ${APP_RESOURCES})
 
 target_include_directories(NaixStudioPaint PRIVATE src third_party)
 
@@ -141,3 +147,12 @@ set_target_properties(NaixStudioPaint PROPERTIES
 )
 
 install(TARGETS NaixStudioPaint RUNTIME DESTINATION bin)
+
+# Icono/desktop para Linux (también útil al empaquetar como AppImage).
+if(UNIX AND NOT APPLE)
+    install(FILES resources/naixstudiopaint.desktop
+        DESTINATION share/applications)
+    install(FILES resources/nyx.png
+        DESTINATION share/icons/hicolor/512x512/apps
+        RENAME naixstudiopaint.png)
+endif()

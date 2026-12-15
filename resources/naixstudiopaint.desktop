@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Naix Studio Paint
+Comment=Dibujo y animación 2D ligera
+Exec=NaixStudioPaint %F
+Icon=naixstudiopaint
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+MimeType=image/png;image/jpeg;image/bmp;image/gif;
+StartupWMClass=NaixStudioPaint

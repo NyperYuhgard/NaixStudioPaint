@@ -4,6 +4,7 @@
 
 #include <QApplication>
 #include <QByteArray>
+#include <QIcon>
 #include <QSurfaceFormat>
 
 namespace {
@@ -44,6 +45,7 @@ int main(int argc, char *argv[])
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("NaixStudioPaint"));
     QApplication::setOrganizationName(QStringLiteral("Naix"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/app/nyx.png")));
 
     // Soporte de alta resolución (DPI) y mesa de dibujo.
     QSurfaceFormat format;
