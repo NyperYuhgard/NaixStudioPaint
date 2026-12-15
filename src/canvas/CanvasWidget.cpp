@@ -10,6 +10,8 @@
 #include <QFileInfo>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QOpenGLContext>
+#include <QOpenGLFunctions>
 #include <QOpenGLWidget>
 #include <QPaintEngine>
 #include <QPainter>
@@ -25,6 +27,20 @@
 
 namespace nsp {
 
+/// Vista OpenGL para el lienzo. Pinta delegando en CanvasWidget::paintCanvas().
+class GLCanvasView : public QOpenGLWidget {
+public:
+    explicit GLCanvasView(CanvasWidget *owner) : QOpenGLWidget(owner), m_owner(owner) {}
+protected:
+    void paintEvent(QPaintEvent *event) override {
+        Q_UNUSED(event);
+        if (m_owner)
+            m_owner->paintCanvas(this);
+    }
+private:
+    CanvasWidget *m_owner = nullptr;
+};
+
 CanvasWidget::CanvasWidget(QWidget *parent)
     : QWidget(parent)
 {
@@ -37,16 +53,16 @@ CanvasWidget::CanvasWidget(QWidget *parent)
 
     const bool gpu = PreferencesDialog::renderBackend() == QStringLiteral("gpu");
     if (gpu) {
-        // Lienzo real como QOpenGLWidget (GPU nativa o OpenGL forzado por software,
-        // según se haya configurado en main.cpp antes de crear QApplication).
-        auto *gl = new QOpenGLWidget(this);
+        // Lienzo real como QOpenGLWidget. Se usa OpenGL básico de Qt (QPainter
+        // sobre OpenGL) sin shaders/características avanzadas.
+        auto *gl = new GLCanvasView(this);
         gl->setObjectName(QStringLiteral("naixCanvasView"));
         gl->setMouseTracking(true);
         gl->setFocusPolicy(Qt::StrongFocus);
         gl->setAcceptDrops(true);
-        gl->setAttribute(Qt::WA_OpaquePaintEvent, false);
         gl->setAutoFillBackground(false);
         gl->setContextMenuPolicy(Qt::DefaultContextMenu);
+        gl->setUpdateBehavior(QOpenGLWidget::NoPartialUpdate);
 
         auto *layout = new QVBoxLayout(this);
         layout->setContentsMargins(0, 0, 0, 0);
@@ -72,11 +88,6 @@ bool CanvasWidget::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == m_view && m_view != this) {
         switch (event->type()) {
-        case QEvent::Paint: {
-            auto *pe = static_cast<QPaintEvent *>(event);
-            paintEvent(pe);
-            return true; // ya pintamos el canvas
-        }
         case QEvent::Resize:
             resizeEvent(static_cast<QResizeEvent *>(event));
             break;
@@ -554,7 +565,11 @@ void CanvasWidget::rebuildOnion()
 void CanvasWidget::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
-    QWidget *target = (m_view ? m_view : this);
+    paintCanvas(this);
+}
+
+void CanvasWidget::paintCanvas(QWidget *target)
+{
     QPainter p(target);
 
     // Información útil para depuración: confirma si el paint está corriendo sobre
@@ -565,11 +580,44 @@ void CanvasWidget::paintEvent(QPaintEvent *event)
         const QPaintEngine *engine = p.paintEngine();
         const int type = engine ? engine->type() : -1;
         const bool gpu = (type == QPaintEngine::OpenGL2);
+
+        QString glRenderer;
+        QString glVendor;
+        QString glVersion;
+        if (auto *ctx = QOpenGLContext::currentContext()) {
+            if (auto *f = ctx->functions()) {
+                const auto toStr = [](const GLubyte *v) -> QString {
+                    return v ? QString::fromLatin1(reinterpret_cast<const char *>(v)) : QString();
+                };
+                glRenderer = toStr(f->glGetString(GL_RENDERER));
+                glVendor = toStr(f->glGetString(GL_VENDOR));
+                glVersion = toStr(f->glGetString(GL_VERSION));
+            }
+        }
+
+        const QString mode = qEnvironmentVariable("NAIX_GPU_MODE", PreferencesDialog::gpuOpenGLMode());
+        QString gpuLabel = glRenderer;
+        if (mode == QLatin1String("software")) {
+            // OpenGL por software: no es GPU real. Si es llvmpipe, mostrarlo claro.
+            if (gpuLabel.isEmpty())
+                gpuLabel = QStringLiteral("llvmpipe (software)");
+            else if (gpuLabel.contains(QStringLiteral("llvmpipe"), Qt::CaseInsensitive))
+                gpuLabel = QStringLiteral("llvmpipe (software OpenGL)");
+            else
+                gpuLabel = gpuLabel + QStringLiteral(" (software OpenGL)");
+        }
+
         qInfo().noquote() << "[NaixStudioPaint] Render backend solicitado:"
                           << PreferencesDialog::renderBackend()
-                          << "| gpu_mode:" << PreferencesDialog::gpuOpenGLMode()
+                          << "| gpu_mode:" << mode
                           << "| paint engine:" << type << (gpu ? "(OpenGL/GPU)" : "(software/otro)")
                           << "| canvas:" << (qobject_cast<QOpenGLWidget*>(target) ? "QOpenGLWidget" : "QWidget");
+
+        if (!gpuLabel.isEmpty() || !glVendor.isEmpty() || !glVersion.isEmpty()) {
+            qInfo().noquote() << "[NaixStudioPaint] OpenGL renderer:" << (gpuLabel.isEmpty() ? QStringLiteral("(desconocido)") : gpuLabel)
+                              << "| vendor:" << (glVendor.isEmpty() ? QStringLiteral("(desconocido)") : glVendor)
+                              << "| version:" << (glVersion.isEmpty() ? QStringLiteral("(desconocida)") : glVersion);
+        }
     }
     p.fillRect(target->rect(), QColor(38, 38, 40));
 
@@ -587,48 +635,62 @@ void CanvasWidget::paintEvent(QPaintEvent *event)
     const QImage &composite = m_compositeCache;
     const QRectF canvasRect = m_document->canvasRect();
     const QRectF docRect = QRectF(documentToWidget(canvasRect.topLeft()),
-                                  documentToWidget(canvasRect.bottomRight()));
+                                  documentToWidget(canvasRect.bottomRight())).normalized();
+
+    // Dibujar solo la porción visible del lienzo. Esto evita artefactos/overflow
+    // visual al hacer mucho zoom (especialmente con QOpenGLWidget) y reduce trabajo.
+    const QRectF viewRect(target->rect());
+    const QRectF visibleCanvasRect = docRect.intersected(viewRect);
+    if (visibleCanvasRect.isEmpty())
+        return;
+
+    const QRectF visibleWorld = QRectF(widgetToDocument(visibleCanvasRect.topLeft()),
+                                       widgetToDocument(visibleCanvasRect.bottomRight())).normalized()
+                                    .intersected(canvasRect);
+    if (visibleWorld.isEmpty())
+        return;
+
+    const QRectF visibleDocRect = QRectF(documentToWidget(visibleWorld.topLeft()),
+                                         documentToWidget(visibleWorld.bottomRight())).normalized();
+
     // Tablero de ajedrez alineado a la cuadrícula del mundo.
     const int checker = 10;
     p.save();
-    QPainterPath clipPath;
-    clipPath.addRect(docRect);
-    p.setClipPath(clipPath);
+    p.setClipRect(visibleCanvasRect.toAlignedRect().adjusted(-1, -1, 1, 1));
 
-    // Región visible en coords de mundo.
-    const QPointF worldTL = widgetToDocument(QPointF(0, 0));
-    const QPointF worldBR = widgetToDocument(QPointF(target->width(), target->height()));
-
-    const int x0 = qFloor(worldTL.x() / checker);
-    const int y0 = qFloor(worldTL.y() / checker);
-    const int x1 = qCeil(worldBR.x() / checker);
-    const int y1 = qCeil(worldBR.y() / checker);
-
-    for (int gy = y0; gy <= y1; ++gy) {
-        for (int gx = x0; gx <= x1; ++gx) {
-            const bool light = (gx + gy) % 2 == 0;
-            const QPointF cellTopLeft = documentToWidget(
-                QPointF(gx * checker, gy * checker));
-            const QRectF cell(cellTopLeft, QSizeF(checker * m_zoom, checker * m_zoom));
-            p.fillRect(cell, light ? QColor(200, 200, 200) : QColor(165, 165, 165));
+    // Tablero de transparencia en coords de documento. Se usa un patrón
+    // (1 draw) en lugar de miles de rectángulos: crítico para QOpenGLWidget.
+    {
+        static QImage s_checker;
+        if (s_checker.isNull()) {
+            s_checker = QImage(checker * 2, checker * 2, QImage::Format_RGB32);
+            s_checker.fill(QColor(200, 200, 200));
+            QPainter cp(&s_checker);
+            cp.fillRect(0, 0, checker, checker, QColor(165, 165, 165));
+            cp.fillRect(checker, checker, checker, checker, QColor(165, 165, 165));
+            cp.end();
         }
+        p.save();
+        p.setTransform(docToWidgetTransform());
+        p.fillRect(visibleWorld, QBrush(s_checker));
+        p.restore();
     }
 
-    p.drawImage(docRect, composite, QRectF(QPointF(0, 0), canvasRect.size()));
+    // Dibujar solo la parte visible de la imagen compuesta.
+    const QRectF srcRect(visibleWorld.topLeft() - canvasRect.topLeft(), visibleWorld.size());
+    p.drawImage(visibleDocRect, composite, srcRect);
 
     // Las calcas van encima del aplanado: el fondo del documento forma parte de
     // su propio QImage, así que debajo no se verían.
     if (!m_onionPrev.isNull()) {
-        const QRectF calcaRect = QRectF(QPointF(0, 0), canvasRect.size());
-        p.drawImage(docRect, m_onionPrev, calcaRect);
-        p.drawImage(docRect, m_onionNext, calcaRect);
+        p.drawImage(visibleDocRect, m_onionPrev, srcRect);
+        p.drawImage(visibleDocRect, m_onionNext, srcRect);
     }
 
     // Contenido flotante (selección en "capa temporal"): se dibuja encima de
     // la capa sin modificar sus píxeles.
     if (m_document->hasFloatingSelection()) {
         p.save();
-        p.setClipPath(clipPath);
         // La selección/flotante se guarda en coordenadas de capa (imagen). Si la
         // capa tiene offset (herramienta Mover), hay que trasladarla al espacio
         // de documento para que el overlay coincida con lo que se ve.

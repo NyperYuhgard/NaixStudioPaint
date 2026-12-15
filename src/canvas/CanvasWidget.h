@@ -13,6 +13,7 @@ namespace nsp {
 
 class Document;
 class ToolManager;
+class GLCanvasView;
 
 /// Lienzo de dibujo. Según preferencias:
 /// - CPU: QWidget raster (rápido/compatible)
@@ -20,6 +21,7 @@ class ToolManager;
 /// - GPU + OpenGL forzado: QOpenGLWidget con software OpenGL (emulado)
 class CanvasWidget : public QWidget {
     Q_OBJECT
+    friend class GLCanvasView;
 public:
     explicit CanvasWidget(QWidget *parent = nullptr);
 
@@ -91,6 +93,7 @@ signals:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    void paintCanvas(QWidget *target);
     void resizeEvent(QResizeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;

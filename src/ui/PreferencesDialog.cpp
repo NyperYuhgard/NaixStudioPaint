@@ -89,7 +89,10 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
 
     m_glModeCombo = new QComboBox(this);
     m_glModeCombo->addItem(QStringLiteral("OpenGL nativo (GPU real)"), QStringLiteral("native"));
+#if defined(Q_OS_LINUX) || defined(__linux__)
+    // Solo Linux: en Windows este modo no se ofrece.
     m_glModeCombo->addItem(QStringLiteral("OpenGL forzado por software (emulado)"), QStringLiteral("software"));
+#endif
     form->addRow(QStringLiteral("Modo OpenGL (GPU)"), m_glModeCombo);
 
     m_themeCombo = new QComboBox(this);
