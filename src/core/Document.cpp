@@ -335,17 +335,25 @@ bool Document::beginFloating()
     if (!layer || layer->locked() || layer->alphaLocked() || !m_hasSelection)
         return false;
 
+    // La selección está en coordenadas de documento. Los píxeles viven en la
+    // imagen de la capa, que puede estar desplazada (herramienta Mover).
+    const QPoint layerOff = layer->offset();
+
     const QPolygonF outline = m_selectionOutline;
     const bool freeform = outline.size() >= 3;
     const QRectF bounds = QRectF(m_selection.boundingRect());
     const QPolygonF mask = freeform ? outline : rectQuadOf(bounds);
-    // El corte no puede salir del lienzo: fuera no hay píxeles que llevarse, y
-    // un marco arrastrado con el zoom muy bajo da una caja de millones de
-    // píxeles que habría que reservar entera para el flotante.
-    const QRectF origRect = mask.boundingRect().intersected(canvasRect());
+
+    // Limitar al área real de la capa en coords de documento.
+    const QRectF layerDocRect(QPointF(layerOff), QSizeF(layer->image().size()));
+    const QRectF origRect = mask.boundingRect().intersected(layerDocRect);
     if (origRect.width() < 1.0 || origRect.height() < 1.0)
         return false;
+
     const QPolygon origPoly = mask.toPolygon();
+    // Misma máscara en coords de la imagen de capa.
+    QPolygon layerPoly = origPoly;
+    layerPoly.translate(-layerOff);
 
     // El corte es la primera mutación de la transformación: el undo tiene
     // que devolver el contenido a su sitio, así que el snapshot se empuja
@@ -353,7 +361,7 @@ bool Document::beginFloating()
     pushUndo();
     m_floatingUndoMark = m_undoStack.size();
 
-    // Contenido flotante: solo los píxeles dentro de la máscara.
+    // Contenido flotante (en coords de documento): solo píxeles dentro de la máscara.
     m_floatingImage = QImage(origRect.size().toSize(), QImage::Format_ARGB32_Premultiplied);
     m_floatingImage.fill(Qt::transparent);
     {
@@ -361,16 +369,17 @@ bool Document::beginFloating()
         QRegion clip = QRegion(origPoly);
         clip.translate(-origRect.topLeft().toPoint());
         p.setClipRegion(clip);
-        p.drawImage(origRect.topLeft() - origRect.topLeft(), layer->image(),
-                    QRect(origRect.toRect().topLeft(), origRect.size().toSize()));
+        // Leer desde la imagen de capa (coords de capa).
+        const QPoint srcTopLeft = (origRect.topLeft() - QPointF(layerOff)).toPoint();
+        p.drawImage(QPoint(0, 0), layer->image(), QRect(srcTopLeft, origRect.size().toSize()));
         p.end();
     }
 
-    // Cortar el contenido de la capa: queda intacto en el flotante.
+    // Cortar el contenido de la capa (coords de capa).
     {
         QPainter p(&layer->image());
         p.setCompositionMode(QPainter::CompositionMode_Clear);
-        p.setClipRegion(QRegion(origPoly));
+        p.setClipRegion(QRegion(layerPoly));
         p.fillRect(layer->image().rect(), Qt::transparent);
         p.end();
     }
@@ -391,7 +400,12 @@ void Document::commitFloating()
 
     {
         QPainter p(&layer->image());
-        p.setTransform(floatingTransform(), false);
+        // El flotante está en coords de documento; la imagen de capa puede
+        // estar desplazada. Convertimos doc->capa antes de aplicar la transform.
+        QTransform t;
+        t.translate(-layer->offset().x(), -layer->offset().y());
+        t *= floatingTransform();
+        p.setTransform(t, false);
         p.drawImage(m_floatingOrigRect.topLeft(), m_floatingImage);
         p.end();
     }
@@ -415,9 +429,13 @@ void Document::cancelFloating()
     // (misma máscara), reconstruyendo el estado previo píxel a píxel.
     {
         QPainter p(&layer->image());
-        if (m_floatingOutline.size() >= 3)
-            p.setClipRegion(QRegion(m_floatingOutline.toPolygon()));
-        p.drawImage(m_floatingOrigRect.topLeft(), m_floatingImage);
+        if (m_floatingOutline.size() >= 3) {
+            QPolygonF layerOutline = m_floatingOutline;
+            layerOutline.translate(-layer->offset());
+            p.setClipRegion(QRegion(layerOutline.toPolygon()));
+        }
+        const QPoint dst = (m_floatingOrigRect.topLeft() - QPointF(layer->offset())).toPoint();
+        p.drawImage(dst, m_floatingImage);
         p.end();
     }
 
@@ -623,11 +641,14 @@ void Document::addLayerWithImage(const QString &name, const QImage &image, const
         parent = 0;
     pushUndo();
     const QImage converted = image.convertToFormat(QImage::Format_ARGB32_Premultiplied);
-    Layer layer(converted.width(), converted.height(), name);
+    // La capa ocupa el lienzo completo y la imagen se coloca en `offset`.
+    // Así las coordenadas de documento y de capa coinciden (offset 0) y se puede
+    // pintar fuera de la imagen pegada/importada sin sorpresas.
+    Layer layer(m_width, m_height, name);
     QPainter p(&layer.image());
-    p.drawImage(0, 0, converted);
+    p.drawImage(offset, converted);
     p.end();
-    layer.setOffset(offset);
+    layer.setOffset(QPoint(0, 0));
     layer.setId(nextLayerId());
     layer.setParentId(parent);
     const int at = insertionIndexFor(parent);

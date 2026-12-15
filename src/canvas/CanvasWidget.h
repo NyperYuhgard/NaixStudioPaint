@@ -7,12 +7,17 @@
 #include <QPainterPath>
 #include <QRegion>
 #include <QWidget>
+#include <QPointer>
 
 namespace nsp {
 
 class Document;
 class ToolManager;
 
+/// Lienzo de dibujo. Según preferencias:
+/// - CPU: QWidget raster (rápido/compatible)
+/// - GPU + OpenGL nativo: QOpenGLWidget (hardware)
+/// - GPU + OpenGL forzado: QOpenGLWidget con software OpenGL (emulado)
 class CanvasWidget : public QWidget {
     Q_OBJECT
 public:
@@ -84,6 +89,7 @@ signals:
     void contentChanged();
 
 protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
@@ -132,6 +138,7 @@ private:
 
     Document *m_document = nullptr;
     ToolManager *m_toolManager = nullptr;
+    QWidget *m_view = nullptr; // QWidget (CPU) o QOpenGLWidget (GPU)
 
     qreal m_zoom = 1.0;
     QPointF m_center;      ///< Centro del documento visible (coords de mundo).

@@ -17,6 +17,8 @@ public:
 
     /// Backend seleccionado: "cpu" | "gpu".
     static QString renderBackend();
+    /// Modo OpenGL cuando backend=gpu: "native" | "software".
+    static QString gpuOpenGLMode();
 
     /// Tema activo: "light" | "dark".
     static QString theme();
@@ -57,6 +59,7 @@ private:
     void updateFfmpegHint();
 
     QComboBox *m_backendCombo = nullptr;
+    QComboBox *m_glModeCombo = nullptr;
     QComboBox *m_themeCombo = nullptr;
     QComboBox *m_radialSlots[kRadialSlotCount] = {};
     QLabel *m_hintLabel = nullptr;

@@ -18,6 +18,7 @@ namespace nsp {
 
 namespace {
 const QString kBackendKey = QStringLiteral("render/backend");
+const QString kGpuModeKey = QStringLiteral("render/gpu_mode");
 const QString kThemeKey = QStringLiteral("ui/theme");
 const QString kRadialPrefix = QStringLiteral("radial/slot_");
 const QString kAnimFpsKey = QStringLiteral("anim/fps");
@@ -83,8 +84,13 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
     auto *form = new QFormLayout;
     m_backendCombo = new QComboBox(this);
     m_backendCombo->addItem(QStringLiteral("CPU (ráster, compatible)"), QStringLiteral("cpu"));
-    m_backendCombo->addItem(QStringLiteral("GPU (experimental)"), QStringLiteral("gpu"));
+    m_backendCombo->addItem(QStringLiteral("GPU (OpenGL)"), QStringLiteral("gpu"));
     form->addRow(QStringLiteral("Motor de renderizado"), m_backendCombo);
+
+    m_glModeCombo = new QComboBox(this);
+    m_glModeCombo->addItem(QStringLiteral("OpenGL nativo (GPU real)"), QStringLiteral("native"));
+    m_glModeCombo->addItem(QStringLiteral("OpenGL forzado por software (emulado)"), QStringLiteral("software"));
+    form->addRow(QStringLiteral("Modo OpenGL (GPU)"), m_glModeCombo);
 
     m_themeCombo = new QComboBox(this);
     m_themeCombo->addItem(QStringLiteral("Claro"), QStringLiteral("light"));
@@ -164,6 +170,16 @@ PreferencesDialog::PreferencesDialog(QWidget *parent)
             this, &PreferencesDialog::onBackendChanged);
     connect(m_themeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &PreferencesDialog::onThemeChanged);
+    // Persistir también backend/tema al cambiar (antes solo se guardaban los
+    // slots de la rueda radial).
+    connect(m_backendCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &PreferencesDialog::saveSettings);
+    connect(m_glModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &PreferencesDialog::onBackendChanged);
+    connect(m_glModeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &PreferencesDialog::saveSettings);
+    connect(m_themeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &PreferencesDialog::saveSettings);
     // Guardar al cambiar cualquier combo de la rueda.
     for (int i = 0; i < kRadialSlotCount; ++i) {
         connect(m_radialSlots[i], QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -177,6 +193,12 @@ QString PreferencesDialog::renderBackend()
 {
     QSettings settings;
     return settings.value(kBackendKey, QStringLiteral("cpu")).toString();
+}
+
+QString PreferencesDialog::gpuOpenGLMode()
+{
+    QSettings settings;
+    return settings.value(kGpuModeKey, QStringLiteral("native")).toString();
 }
 
 QString PreferencesDialog::theme()
@@ -237,6 +259,10 @@ void PreferencesDialog::loadSettings()
     const int idx = m_backendCombo->findData(backend);
     m_backendCombo->setCurrentIndex(qMax(0, idx));
 
+    const QString gpuMode = settings.value(kGpuModeKey, QStringLiteral("native")).toString();
+    const int gidx = m_glModeCombo->findData(gpuMode);
+    m_glModeCombo->setCurrentIndex(qMax(0, gidx));
+
     const QString theme = settings.value(kThemeKey, QStringLiteral("light")).toString();
     const int tidx = m_themeCombo->findData(theme);
     m_themeCombo->setCurrentIndex(qMax(0, tidx));
@@ -267,6 +293,7 @@ void PreferencesDialog::saveSettings()
 {
     QSettings settings;
     settings.setValue(kBackendKey, m_backendCombo->currentData().toString());
+    settings.setValue(kGpuModeKey, m_glModeCombo->currentData().toString());
     settings.setValue(kThemeKey, m_themeCombo->currentData().toString());
     for (int i = 0; i < kRadialSlotCount; ++i)
         settings.setValue(kRadialPrefix + QString::number(i),
@@ -276,16 +303,28 @@ void PreferencesDialog::saveSettings()
 void PreferencesDialog::onBackendChanged(int index)
 {
     const QString backend = m_backendCombo->itemData(index).toString();
-    if (backend == QLatin1String("gpu")) {
-        m_hintLabel->setText(
-            QStringLiteral("El backend GPU (shaders/OpenGL) es un hito en desarrollo. "
-                           "Por ahora el renderizado sigue usando el motor CPU para "
-                           "garantizar compatibilidad; el cambio queda guardado y "
-                           "se activará cuando el motor acelerado esté disponible."));
+    const bool gpu = (backend == QLatin1String("gpu"));
+    m_glModeCombo->setEnabled(gpu);
+
+    if (gpu) {
+        const QString mode = m_glModeCombo->currentData().toString();
+        if (mode == QLatin1String("software")) {
+            m_hintLabel->setText(
+                QStringLiteral("GPU + OpenGL forzado por software: usa un contexto OpenGL "
+                               "emulado por software para el lienzo. Puede ser útil para pruebas, "
+                               "pero suele ser más lento. Afecta al dibujo (canvas). "
+                               "El cambio se aplica al reiniciar."));
+        } else {
+            m_hintLabel->setText(
+                QStringLiteral("GPU + OpenGL nativo: usa OpenGL por hardware para el lienzo "
+                               "de dibujo (QPainter sobre OpenGL), sin shaders avanzados. "
+                               "Afecta al dibujo (canvas). El cambio se aplica al reiniciar."));
+        }
     } else {
         m_hintLabel->setText(
-            QStringLiteral("Motor de referencia: QPainter sobre ráster, compatible con "
-                           "cualquier hardware y con soporte de mesa de dibujo."));
+            QStringLiteral("CPU (raster/software): motor original para el lienzo, máxima "
+                           "compatibilidad y normalmente el más estable en equipos modestos. "
+                           "Afecta al dibujo (canvas). El cambio se aplica al reiniciar."));
     }
 }
 

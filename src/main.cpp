@@ -3,10 +3,44 @@
 #include "ui/PreferencesDialog.h"
 
 #include <QApplication>
+#include <QByteArray>
 #include <QSurfaceFormat>
+
+namespace {
+
+void applyRenderBackend()
+{
+    const QString backend = nsp::PreferencesDialog::renderBackend();
+    const QString gpuMode = nsp::PreferencesDialog::gpuOpenGLMode();
+
+    if (backend == QStringLiteral("gpu")) {
+        qputenv("NAIX_RENDER_BACKEND", QByteArrayLiteral("gpu"));
+        qputenv("NAIX_GPU_MODE", gpuMode.toLatin1());
+
+        if (gpuMode == QStringLiteral("software")) {
+            // OpenGL "forzado": pedir a Qt/OpenGL stack software.
+            // Nota: depende del stack disponible en el sistema.
+            QApplication::setAttribute(Qt::AA_UseSoftwareOpenGL);
+            qputenv("LIBGL_ALWAYS_SOFTWARE", QByteArrayLiteral("1"));
+        } else {
+            // OpenGL nativo/hardware.
+            qunsetenv("LIBGL_ALWAYS_SOFTWARE");
+        }
+        return;
+    }
+
+    // CPU: camino raster por software (QWidget + QPainter), sin OpenGL.
+    qputenv("NAIX_RENDER_BACKEND", QByteArrayLiteral("cpu"));
+    qunsetenv("NAIX_GPU_MODE");
+    qunsetenv("LIBGL_ALWAYS_SOFTWARE");
+}
+
+} // namespace
 
 int main(int argc, char *argv[])
 {
+    applyRenderBackend();
+
     QApplication app(argc, argv);
     QApplication::setApplicationName(QStringLiteral("NaixStudioPaint"));
     QApplication::setOrganizationName(QStringLiteral("Naix"));

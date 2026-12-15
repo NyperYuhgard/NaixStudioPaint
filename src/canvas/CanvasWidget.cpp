@@ -6,16 +6,22 @@
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QEvent>
 #include <QFileInfo>
 #include <QMimeData>
 #include <QMouseEvent>
-#include <QUrl>
+#include <QOpenGLWidget>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPainterPath>
 #include <QResizeEvent>
 #include <QTabletEvent>
 #include <QTransform>
+#include <QUrl>
+#include <QVBoxLayout>
 #include <QWheelEvent>
+
+#include "ui/PreferencesDialog.h"
 
 namespace nsp {
 
@@ -28,6 +34,86 @@ CanvasWidget::CanvasWidget(QWidget *parent)
     setMinimumSize(320, 240);
     setContextMenuPolicy(Qt::DefaultContextMenu);
     setAcceptDrops(true);
+
+    const bool gpu = PreferencesDialog::renderBackend() == QStringLiteral("gpu");
+    if (gpu) {
+        // Lienzo real como QOpenGLWidget (GPU nativa o OpenGL forzado por software,
+        // según se haya configurado en main.cpp antes de crear QApplication).
+        auto *gl = new QOpenGLWidget(this);
+        gl->setObjectName(QStringLiteral("naixCanvasView"));
+        gl->setMouseTracking(true);
+        gl->setFocusPolicy(Qt::StrongFocus);
+        gl->setAcceptDrops(true);
+        gl->setAttribute(Qt::WA_OpaquePaintEvent, false);
+        gl->setAutoFillBackground(false);
+        gl->setContextMenuPolicy(Qt::DefaultContextMenu);
+
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
+        layout->addWidget(gl);
+
+        m_view = gl;
+        m_view->installEventFilter(this);
+    } else {
+        // CPU: raster QWidget (camino original, rápido/compatible).
+        m_view = this;
+    }
+}
+
+static QSize canvasViewSize(QWidget *container, QWidget *view)
+{
+    if (view && view != container)
+        return view->size();
+    return container->size();
+}
+
+bool CanvasWidget::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_view && m_view != this) {
+        switch (event->type()) {
+        case QEvent::Paint: {
+            auto *pe = static_cast<QPaintEvent *>(event);
+            paintEvent(pe);
+            return true; // ya pintamos el canvas
+        }
+        case QEvent::Resize:
+            resizeEvent(static_cast<QResizeEvent *>(event));
+            break;
+        case QEvent::MouseButtonPress:
+            mousePressEvent(static_cast<QMouseEvent *>(event));
+            return true;
+        case QEvent::MouseMove:
+            mouseMoveEvent(static_cast<QMouseEvent *>(event));
+            return true;
+        case QEvent::MouseButtonRelease:
+            mouseReleaseEvent(static_cast<QMouseEvent *>(event));
+            return true;
+        case QEvent::TabletPress:
+        case QEvent::TabletMove:
+        case QEvent::TabletRelease:
+            tabletEvent(static_cast<QTabletEvent *>(event));
+            return true;
+        case QEvent::Wheel:
+            wheelEvent(static_cast<QWheelEvent *>(event));
+            return true;
+        case QEvent::KeyPress:
+            keyPressEvent(static_cast<QKeyEvent *>(event));
+            return false;
+        case QEvent::KeyRelease:
+            keyReleaseEvent(static_cast<QKeyEvent *>(event));
+            return false;
+        case QEvent::DragEnter:
+            dragEnterEvent(static_cast<QDragEnterEvent *>(event));
+            return true;
+        case QEvent::Drop:
+            dropEvent(static_cast<QDropEvent *>(event));
+            return true;
+        default:
+            break;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void CanvasWidget::setDocument(Document *document)
@@ -36,13 +122,15 @@ void CanvasWidget::setDocument(Document *document)
     m_compositeDirty = true;
     m_onionDirty = true;
     zoomToFit();
-    update();
+    if (m_view) m_view->update();
+    else update();
 }
 
 void CanvasWidget::notifyDocumentChanged()
 {
     m_compositeDirty = true;
-    update();
+    if (m_view) m_view->update();
+    else update();
     emit contentChanged();
 }
 
@@ -58,14 +146,16 @@ void CanvasWidget::setStabilizerStrength(int strength)
 
 QPointF CanvasWidget::widgetToDocument(const QPointF &pos) const
 {
-    const QPointF viewCenter = QPointF(width() / 2.0, height() / 2.0);
+    const QSize vs = canvasViewSize(const_cast<CanvasWidget*>(this), m_view);
+    const QPointF viewCenter = QPointF(vs.width() / 2.0, vs.height() / 2.0);
     const QPointF viewPos = pos - viewCenter;
     return m_center + QPointF(viewPos.x() / m_zoom, viewPos.y() / m_zoom);
 }
 
 QPointF CanvasWidget::documentToWidget(const QPointF &pos) const
 {
-    const QPointF viewCenter = QPointF(width() / 2.0, height() / 2.0);
+    const QSize vs = canvasViewSize(const_cast<CanvasWidget*>(this), m_view);
+    const QPointF viewCenter = QPointF(vs.width() / 2.0, vs.height() / 2.0);
     const QPointF docRel = pos - m_center;
     return viewCenter + QPointF(docRel.x() * m_zoom, docRel.y() * m_zoom);
 }
@@ -100,12 +190,13 @@ void CanvasWidget::zoomToFit()
     if (!m_document)
         return;
     const QRectF cr = m_document->canvasRect();
-    const qreal fx = qMax<qreal>(0.01, qreal(width() - 40) / cr.width());
-    const qreal fy = qMax<qreal>(0.01, qreal(height() - 40) / cr.height());
+    const QSize vs = canvasViewSize(this, m_view);
+    const qreal fx = qMax<qreal>(0.01, qreal(vs.width() - 40) / cr.width());
+    const qreal fy = qMax<qreal>(0.01, qreal(vs.height() - 40) / cr.height());
     setZoom(qMin(fx, fy));
     m_center = cr.center();
     emit viewChanged();
-    update();
+    if (m_view) m_view->update(); else update();
 }
 
 void CanvasWidget::setZoom(qreal zoom)
@@ -113,7 +204,7 @@ void CanvasWidget::setZoom(qreal zoom)
     m_zoom = qBound<qreal>(0.02, zoom, 64.0);
     emit zoomChanged(m_zoom);
     emit viewChanged();
-    update();
+    if (m_view) m_view->update(); else update();
 }
 
 QSize CanvasWidget::minimumSizeHint() const
@@ -125,7 +216,7 @@ void CanvasWidget::panBy(const QPointF &widgetDelta)
 {
     m_center -= QPointF(widgetDelta.x() / m_zoom, widgetDelta.y() / m_zoom);
     emit viewChanged();
-    update();
+    if (m_view) m_view->update(); else update();
 }
 
 QPointF CanvasWidget::applySnap(const QPointF &worldPos) const
@@ -291,7 +382,6 @@ void CanvasWidget::handleMove(const QPointF &widgetPos, qreal pressure, Qt::Mous
     if (m_dragTarget == DragTarget::Pan) {
         panBy(widgetPos - m_lastPanPos);
         m_lastPanPos = widgetPos;
-        update();
         return;
     }
 
@@ -306,7 +396,7 @@ void CanvasWidget::handleMove(const QPointF &widgetPos, qreal pressure, Qt::Mous
         emit zoomChanged(m_zoom);
         emit viewChanged();
         m_lastPanPos = widgetPos;
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
 
@@ -314,28 +404,28 @@ void CanvasWidget::handleMove(const QPointF &widgetPos, qreal pressure, Qt::Mous
         const QPointF doc = widgetToDocument(widgetPos);
         m_symmetry.center.setX(magnetAxisX(doc.x()));
         m_symmetry.center.setY(magnetAxisY(doc.y()));
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
     if (m_dragTarget == DragTarget::SymmetryAxisH) {
         m_symmetry.center.setX(magnetAxisX(widgetToDocument(widgetPos).x()));
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
     if (m_dragTarget == DragTarget::SymmetryAxisV) {
         m_symmetry.center.setY(magnetAxisY(widgetToDocument(widgetPos).y()));
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
     if (m_dragTarget == DragTarget::PerspectiveHorizon) {
         m_perspective.setHorizonY(widgetToDocument(widgetPos).y());
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
     if (m_dragTarget == DragTarget::PerspectiveVP) {
         if (m_dragIndex >= 0 && m_dragIndex < m_perspective.vanishingPoints().size())
             m_perspective.vanishingPoints()[m_dragIndex] = widgetToDocument(widgetPos);
-        update();
+        if (m_view) m_view->update(); else update();
         return;
     }
 
@@ -428,7 +518,7 @@ void CanvasWidget::setOnionRadius(int radius)
         return;
     m_onionRadius = radius;
     m_onionDirty = true;
-    update();
+    if (m_view) m_view->update(); else update();
 }
 
 void CanvasWidget::rebuildOnion()
@@ -464,8 +554,24 @@ void CanvasWidget::rebuildOnion()
 void CanvasWidget::paintEvent(QPaintEvent *event)
 {
     Q_UNUSED(event)
-    QPainter p(this);
-    p.fillRect(rect(), QColor(38, 38, 40));
+    QWidget *target = (m_view ? m_view : this);
+    QPainter p(target);
+
+    // Información útil para depuración: confirma si el paint está corriendo sobre
+    // OpenGL (GPU) o sobre el raster por software.
+    static bool s_loggedEngine = false;
+    if (!s_loggedEngine) {
+        s_loggedEngine = true;
+        const QPaintEngine *engine = p.paintEngine();
+        const int type = engine ? engine->type() : -1;
+        const bool gpu = (type == QPaintEngine::OpenGL2);
+        qInfo().noquote() << "[NaixStudioPaint] Render backend solicitado:"
+                          << PreferencesDialog::renderBackend()
+                          << "| gpu_mode:" << PreferencesDialog::gpuOpenGLMode()
+                          << "| paint engine:" << type << (gpu ? "(OpenGL/GPU)" : "(software/otro)")
+                          << "| canvas:" << (qobject_cast<QOpenGLWidget*>(target) ? "QOpenGLWidget" : "QWidget");
+    }
+    p.fillRect(target->rect(), QColor(38, 38, 40));
 
     if (!m_document)
         return;
@@ -491,7 +597,7 @@ void CanvasWidget::paintEvent(QPaintEvent *event)
 
     // Región visible en coords de mundo.
     const QPointF worldTL = widgetToDocument(QPointF(0, 0));
-    const QPointF worldBR = widgetToDocument(QPointF(width(), height()));
+    const QPointF worldBR = widgetToDocument(QPointF(target->width(), target->height()));
 
     const int x0 = qFloor(worldTL.x() / checker);
     const int y0 = qFloor(worldTL.y() / checker);
@@ -523,10 +629,14 @@ void CanvasWidget::paintEvent(QPaintEvent *event)
     if (m_document->hasFloatingSelection()) {
         p.save();
         p.setClipPath(clipPath);
-        // Orden: primero el flotante (coords de documento), después la
-        // transformación documento->widget. Multiplicar al revés aplicaría la
-        // traslación del flotante en píxeles de widget (fantasma duplicado).
-        QTransform w = m_document->floatingTransform();
+        // La selección/flotante se guarda en coordenadas de capa (imagen). Si la
+        // capa tiene offset (herramienta Mover), hay que trasladarla al espacio
+        // de documento para que el overlay coincida con lo que se ve.
+        const Layer *al = m_document->activeLayer();
+        const QPoint layerOff = al ? al->offset() : QPoint();
+        QTransform w;
+        w.translate(layerOff.x(), layerOff.y());
+        w *= m_document->floatingTransform();
         w *= docToWidgetTransform();
         p.setTransform(w);
         p.drawImage(m_document->floatingOrigRect().topLeft(), m_document->floatingImage());
@@ -550,7 +660,7 @@ void CanvasWidget::paintEvent(QPaintEvent *event)
     if (m_toolManager && m_toolManager->showCursor() && !m_strokeActive) {
         const BrushSettings &bs = m_toolManager->brushSettings();
         const qreal r = bs.size() / 2.0 * m_zoom;
-        const QPointF cursorPos = mapFromGlobal(QCursor::pos());
+        const QPointF cursorPos = target->mapFromGlobal(QCursor::pos());
         if (QRectF(docRect).adjusted(-r, -r, r, r).contains(cursorPos)) {
             p.setPen(QPen(QColor(255, 255, 255, 220), 1.0));
             p.setBrush(Qt::NoBrush);
@@ -781,7 +891,10 @@ void CanvasWidget::mousePressEvent(QMouseEvent *event)
 void CanvasWidget::mouseMoveEvent(QMouseEvent *event)
 {
     handleMove(event->pos(), m_lastPressure, event->buttons(), event->modifiers());
-    update();
+    // handleMove/handlers ya marcan update cuando hace falta (pan/drag de guías).
+    if (m_strokeActive) {
+        if (m_view) m_view->update(); else update();
+    }
     event->accept();
 }
 
@@ -819,7 +932,7 @@ void CanvasWidget::wheelEvent(QWheelEvent *event)
     m_zoom = newZoom;
     emit zoomChanged(m_zoom);
     emit viewChanged();
-    update();
+    if (m_view) m_view->update(); else update();
     event->accept();
 }
 

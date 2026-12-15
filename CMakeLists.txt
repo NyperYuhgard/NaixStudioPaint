@@ -8,7 +8,12 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets Gui)
+find_package(Qt6 REQUIRED COMPONENTS Widgets Gui OpenGLWidgets)
+
+# OpenGL/GLX solo se usan en Linux para forzar render por software (CPU) al
+# iniciar cuando el usuario selecciona CPU. Si no está disponible, el programa
+# igual compila y el toggle se ignora.
+find_package(OpenGL QUIET)
 
 set(SOURCES
     src/main.cpp
@@ -124,7 +129,12 @@ set_source_files_properties(
     third_party/miniz/miniz_zip.c
     PROPERTIES COMPILE_FLAGS "-w")
 
-target_link_libraries(NaixStudioPaint PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+target_link_libraries(NaixStudioPaint PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::OpenGLWidgets)
+
+if(UNIX AND NOT APPLE AND OpenGL_FOUND AND TARGET OpenGL::GLX)
+    target_link_libraries(NaixStudioPaint PRIVATE OpenGL::GLX)
+    target_compile_definitions(NaixStudioPaint PRIVATE NSP_HAS_GLX=1)
+endif()
 
 set_target_properties(NaixStudioPaint PROPERTIES
     WIN32_EXECUTABLE FALSE

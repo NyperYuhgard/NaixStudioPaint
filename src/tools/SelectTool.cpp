@@ -48,24 +48,38 @@ int SelectTool::hitTest(const CanvasWidget *canvas, const QPointF &docPos) const
     return -1;
 }
 
+static QPointF toDocPos(CanvasWidget *canvas, const QPointF &layerPos)
+{
+    if (!canvas || !canvas->document()) return layerPos;
+    const Layer *layer = canvas->document()->activeLayer();
+    const QPoint off = layer ? layer->offset() : QPoint();
+    return layerPos + off;
+}
+
 void SelectTool::beginStroke(CanvasWidget *canvas, const ToolEvent &event)
 {
     Document *doc = canvas->document();
     if (!doc)
         return;
 
+    // La selección vive en coordenadas de documento; el evento llega en coords
+    // de capa (puede haber offset si la capa fue movida).
+    ToolEvent docEvent = event;
+    docEvent.pos = toDocPos(canvas, event.pos);
+    docEvent.lastPos = toDocPos(canvas, event.lastPos);
+
     // Un clic sobre la selección existente (flotante o aún no cortada) la
     // transforma; un clic fuera la confirma y empieza un marco nuevo.
-    if (tryBeginManipulation(canvas, event))
+    if (tryBeginManipulation(canvas, docEvent))
         return;
 
     if (doc->hasFloatingSelection())
         doc->commitFloating();
     doc->clearSelection();
     m_mode = Mode::Marquee;
-    m_anchor = event.pos;
-    m_lastPos = event.pos;
-    doc->setSelection(QRegion(QRect(event.pos.toPoint(), event.pos.toPoint())));
+    m_anchor = docEvent.pos;
+    m_lastPos = docEvent.pos;
+    doc->setSelection(QRegion(QRect(docEvent.pos.toPoint(), docEvent.pos.toPoint())));
     canvas->update();
 }
 
@@ -117,15 +131,17 @@ bool SelectTool::tryBeginManipulation(CanvasWidget *canvas, const ToolEvent &eve
 
 void SelectTool::continueStroke(CanvasWidget *canvas, const ToolEvent &event)
 {
+    const QPointF docPos = toDocPos(canvas, event.pos);
+
     if (m_mode == Mode::Marquee) {
         canvas->document()->setSelection(
-            QRegion(QRect(m_anchor.toPoint(), event.pos.toPoint()).normalized()));
+            QRegion(QRect(m_anchor.toPoint(), docPos.toPoint()).normalized()));
         canvas->update();
         return;
     }
 
     if (m_mode == Mode::Move) {
-        const QPointF delta = event.pos - m_lastPos;
+        const QPointF delta = docPos - m_lastPos;
         for (QPointF &corner : m_quad)
             corner += delta;
     } else if (m_mode == Mode::Scale) {
@@ -151,27 +167,27 @@ void SelectTool::continueStroke(CanvasWidget *canvas, const ToolEvent &event)
             const qreal minEdge = 1.0;
             switch (handle - 4) {
             case 0: // superior
-                if (event.pos.y() < m_quad[2].y() - minEdge) {
-                    m_quad[0].setY(event.pos.y());
-                    m_quad[1].setY(event.pos.y());
+                if (docPos.y() < m_quad[2].y() - minEdge) {
+                    m_quad[0].setY(docPos.y());
+                    m_quad[1].setY(docPos.y());
                 }
                 break;
             case 1: // derecha
-                if (event.pos.x() > m_quad[3].x() + minEdge) {
-                    m_quad[1].setX(event.pos.x());
-                    m_quad[2].setX(event.pos.x());
+                if (docPos.x() > m_quad[3].x() + minEdge) {
+                    m_quad[1].setX(docPos.x());
+                    m_quad[2].setX(docPos.x());
                 }
                 break;
             case 2: // inferior
-                if (event.pos.y() > m_quad[0].y() + minEdge) {
-                    m_quad[2].setY(event.pos.y());
-                    m_quad[3].setY(event.pos.y());
+                if (docPos.y() > m_quad[0].y() + minEdge) {
+                    m_quad[2].setY(docPos.y());
+                    m_quad[3].setY(docPos.y());
                 }
                 break;
             case 3: // izquierda
-                if (event.pos.x() < m_quad[1].x() - minEdge) {
-                    m_quad[3].setX(event.pos.x());
-                    m_quad[0].setX(event.pos.x());
+                if (docPos.x() < m_quad[1].x() - minEdge) {
+                    m_quad[3].setX(docPos.x());
+                    m_quad[0].setX(docPos.x());
                 }
                 break;
             }
@@ -180,14 +196,14 @@ void SelectTool::continueStroke(CanvasWidget *canvas, const ToolEvent &event)
         const int handle = m_activeHandle;
         if (handle >= 0 && handle < 4) {
             // Esquina libre (Shift): esa esquina sigue al puntero.
-            m_quad[handle] = event.pos;
+            m_quad[handle] = docPos;
         } else if (handle >= 4 && handle < 8) {
             // Borde libre (Shift): arrastra sus dos esquinas con el gesto,
             // manteniendo la geometría del lado (sin colapsar el cuadrilátero).
             static const int cornersOf[4][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 } };
             const int a = cornersOf[handle - 4][0];
             const int b = cornersOf[handle - 4][1];
-            const QPointF delta = event.pos - m_lastPos;
+            const QPointF delta = docPos - m_lastPos;
             m_quad[a] += delta;
             m_quad[b] += delta;
         }
@@ -195,7 +211,7 @@ void SelectTool::continueStroke(CanvasWidget *canvas, const ToolEvent &event)
         return;
     }
 
-    m_lastPos = event.pos;
+    m_lastPos = docPos;
     updatePlacement(canvas);
 }
 
@@ -236,10 +252,10 @@ void SelectTool::updatePlacement(CanvasWidget *canvas)
 
 void SelectTool::endStroke(CanvasWidget *canvas, const ToolEvent &event)
 {
-    Q_UNUSED(event)
+    const QPointF docPos = toDocPos(canvas, event.pos);
     if (m_mode == Mode::Marquee) {
         canvas->document()->setSelection(
-            QRegion(QRect(m_anchor.toPoint(), event.pos.toPoint()).normalized()));
+            QRegion(QRect(m_anchor.toPoint(), docPos.toPoint()).normalized()));
     } else if (m_mode == Mode::Move || m_mode == Mode::Scale || m_mode == Mode::Deform) {
         // La colocación actual queda fijada pero el contenido SIGUE flotando:
         // la capa no se modifica hasta confirmar (Enter / clic fuera).
