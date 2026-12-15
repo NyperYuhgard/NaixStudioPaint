@@ -74,3 +74,14 @@ Se puede abrir un archivo `.nsp` (o un formato compatible) desde la interfaz o p
 
 - La apertura de `.kra`, `.clip` y `.gif` es experimental; algunos contenidos pueden no importarse por completo.
 - La exportación a MP4 requiere `ffmpeg` instalado o configurado en Preferencias.
+
+## Desarrollo honesto y con apoyo puntual de IA
+
+Naix Studio Paint no es una herramienta de generación por IA ni un clon basado en IA. Si buscas una suite creativa centrada en generar imágenes con inteligencia artificial, este proyecto no va en esa dirección.
+
+El programa está desarrollado principalmente en C y C++. La IA se ha utilizado como apoyo puntual —por ejemplo, para consultar documentación de Qt, resolver dudas técnicas concretas o ayudar a depurar bugs muy específicos— especialmente en áreas donde mi experiencia todavía está creciendo.
+
+Cuando ese apoyo ha servido para proponer una solución, la reviso a mano, la entiendo, la adapto y la integro con criterio propio. Siempre busco contactar y consultar con profesionales o personas con más experiencia, y recurro a la IA únicamente cuando no están disponibles. Mi objetivo es aprender en el proceso y construir un programa sólido y humano, no depender de la IA para hacer el proyecto por mí.
+
+Naix Studio Paint nace como un proyecto de pasatiempo y del deseo de entregar algo competente al público. Siempre se priorizará la calidad y la estabilidad antes que inflar el programa con funciones inestables. 
+
