@@ -91,3 +91,12 @@ Naix Studio Paint nace como un proyecto de pasatiempo y del deseo de entregar al
 
 -Roxane Wolf diseñadora del icono de la aplicacion (https://t.me/RoxaneDraws)
 
+## Licencia
+
+NaixStudioPaint esta licenciado bajo PolyForm Noncommercial
+License 1.0.0.
+
+Copyright (c) 2026 Nyper Yuhgard
+
+Revisar [LICENSE](LICENSE) para mayor informacion (Solo en ingles)
+
