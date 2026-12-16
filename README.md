@@ -55,13 +55,6 @@ export QT_PATH=/ruta/al/Qt/6.8.2/mingw_64
 ./build-windows.sh
 ```
 
-El ejecutable se genera en `build-windows/NaixStudioPaint.exe`. Para desplegar dependencias y generar el paquete:
-
-```bash
-./deploy-windows.sh
-./package-windows.sh
-```
-
 ## Uso
 
 ```bash
@@ -89,7 +82,7 @@ Naix Studio Paint nace como un proyecto de pasatiempo y del deseo de entregar al
 
 -Aodaruma creador de clipfile-rs que sirvio de referencia para poder implementar la lectura del formato de archivos de clip studio (https://github.com/aodaruma/clipfile-rs)
 
--Roxane Wolf diseñadora del icono de la aplicacion (https://t.me/RoxaneDraws)
+- Roxane Wolf: diseñadora del ícono de la aplicación "Nyx" (comisión por encargo). https://t.me/RoxaneDraws
 
 ## Licencia
 
@@ -98,5 +91,9 @@ License 1.0.0.
 
 Copyright (c) 2026 Nyper Yuhgard
 
-Revisar [LICENSE](LICENSE) para mayor informacion (Solo en ingles)
+Revisar [LICENSE](LICENSE) para mayor informacion (Solo en ingles).
+
+Los avisos de terceros y componentes incluidos se encuentran en
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). La aclaración sobre assets
+gráficos está en [ASSET_LICENSE](ASSET_LICENSE).
 

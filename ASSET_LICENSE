@@ -1,0 +1,34 @@
+NaixStudioPaint Asset Notice
+
+Copyright (c) 2026 Nyper Yuhgard (unless otherwise noted)
+
+This file clarifies the status of graphical/assets included in this repository.
+It is not a substitute for the project's main license.
+
+Scope
+- This notice applies to original graphical assets created for NaixStudioPaint
+  by Nyper Yuhgard, unless a file or credit note says otherwise.
+- This includes the SVG icons in `icons/` (designed by Nyper Yuhgard) and other
+  original project-specific interface/visual resources.
+
+License for original project assets
+- Unless otherwise noted, the original NaixStudioPaint assets listed above are
+  distributed under the same license as the project: PolyForm Noncommercial
+  License 1.0.0.
+- See the root LICENSE file for the full terms.
+
+Commissioned / credited asset (exception)
+- Application icon "Nyx" (`resources/nyx.png` and derived app icon files such as
+  `resources/nyx.ico`): designed by Roxane Wolf (https://t.me/RoxaneDraws) as a
+  commissioned work (paid commission) for Nyper Yuhgard. Credit is retained in
+  README.md. The icon is included for use in NaixStudioPaint; copyright/usage
+  terms are governed by the agreement with the author. Keep this attribution
+  when redistributing NaixStudioPaint.
+
+Third-party components
+- Third-party code/assets bundled in source form (for example under
+  `third_party/`) are covered by their own licenses; see
+  `THIRD_PARTY_NOTICES.md`.
+
+If you are redistributing NaixStudioPaint, keep this notice, the LICENSE file,
+and any applicable third-party/asset attribution notices.
