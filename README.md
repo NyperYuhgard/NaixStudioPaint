@@ -80,9 +80,13 @@ Naix Studio Paint nace como un proyecto de pasatiempo y del deseo de entregar al
 
 ## Creditos
 
--Aodaruma creador de clipfile-rs que sirvio de referencia para poder implementar la lectura del formato de archivos de clip studio (https://github.com/aodaruma/clipfile-rs)
+-Aodaruma:Creador de clipfile-rs que sirvio de referencia para poder implementar la lectura del formato de archivos de clip studio (.clip) (https://github.com/aodaruma/clipfile-rs)
 
-- Roxane Wolf: diseñadora del ícono de la aplicación "Nyx" (comisión por encargo). https://t.me/RoxaneDraws
+-Roxane Wolf:Diseñadora del ícono de la aplicación "Nyx" (comisión por encargo). https://t.me/RoxaneDraws
+
+-Theo Jade:Tester
+
+-Equipo de Krita:El codigo fuente de Krita fue usado como referencia para el soporte del formato archivos de krita (.kra) (https://invent.kde.org/graphics/krita)
 
 ## Licencia
 
