@@ -85,3 +85,9 @@ Cuando ese apoyo ha servido para proponer una solución, la reviso a mano, la en
 
 Naix Studio Paint nace como un proyecto de pasatiempo y del deseo de entregar algo competente al público. Siempre se priorizará la calidad y la estabilidad antes que inflar el programa con funciones inestables. 
 
+## Creditos
+
+-Aodaruma creador de clipfile-rs que sirvio de referencia para poder implementar la lectura del formato de archivos de clip studio (https://github.com/aodaruma/clipfile-rs)
+
+-Roxane Wolf diseñadora del icono de la aplicacion (https://t.me/RoxaneDraws)
+
