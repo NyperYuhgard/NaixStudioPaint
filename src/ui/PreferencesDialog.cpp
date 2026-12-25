@@ -44,6 +44,7 @@ const ToolInfo kTools[] = {
     { "Pluma",        "Pluma (P)" },
     { "Clonar",       "Clonar (C)" },
     { "Mover",        "Mover (V)" },
+    { "Texto",        "Texto (T)" },
     { "Mano",         "Mano (H)" },
     { "Zoom",         "Zoom (Z)" },
 };

@@ -2,9 +2,11 @@
 
 #include <QMainWindow>
 #include <QPointer>
+#include <QStringList>
 
 class QAction;
 class QLabel;
+class QMenu;
 
 namespace nsp {
 
@@ -65,6 +67,8 @@ private slots:
     void onSetPenTool();
     void onSetCloneStampTool();
     void onSetMoveTool();
+    void onSetTextTool();
+    void openRecentFile();
     void onCanvasKeyCommand(int key, Qt::KeyboardModifiers modifiers);
     void onSetZoomToFit();
     void onSetZoomActual();
@@ -123,6 +127,7 @@ private:
         QAction *pen = nullptr;
         QAction *cloneStamp = nullptr;
         QAction *moveTool = nullptr;
+        QAction *textTool = nullptr;
         QAction *zoomFit = nullptr;
         QAction *zoomActual = nullptr;
         QAction *focusMode = nullptr;
@@ -149,6 +154,9 @@ private:
     void createDocks();
     void createWindowMenu();
     void createStatusBar();
+    void rebuildRecentFilesMenu();
+    void addRecentFile(const QString &path);
+    QStringList recentFiles() const;
     /// Reemplaza el documento actual y refresca canvas, docks y título.
     /// `filePath` vacío significa "documento sin archivo asociado".
     void adoptDocument(Document *document, const QString &filePath);
@@ -177,6 +185,7 @@ private:
     QPointer<CarbonPaperOverlay> m_carbonPaper;
 
     QString m_currentFilePath;
+    QMenu *m_recentFilesMenu = nullptr;
     QLabel *m_zoomLabel = nullptr;
     bool m_focusMode = false;
     QPointer<PreferencesDialog> m_preferencesDialog;

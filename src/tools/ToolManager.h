@@ -32,7 +32,8 @@ public:
         Liquify,
         Pen,
         CloneStamp,
-        Move
+        Move,
+        Text
     };
 
     void registerTool(ToolId id, Tool *tool);

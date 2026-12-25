@@ -20,6 +20,7 @@
 #include "tools/LiquifyTool.h"
 #include "tools/MagicWandTool.h"
 #include "tools/MoveTool.h"
+#include "tools/TextTool.h"
 #include "tools/PenTool.h"
 #include "tools/SelectTool.h"
 #include "tools/SmudgeTool.h"
@@ -89,6 +90,7 @@ MainWindow::MainWindow(QWidget *parent)
     m_toolManager->registerTool(ToolManager::ToolId::Pen, new PenTool);
     m_toolManager->registerTool(ToolManager::ToolId::CloneStamp, new CloneStampTool);
     m_toolManager->registerTool(ToolManager::ToolId::Move, new MoveTool);
+    m_toolManager->registerTool(ToolManager::ToolId::Text, new TextTool);
 
     // Documento y lienzo.
     m_document = new Document(1920, 1080);
@@ -327,6 +329,10 @@ void MainWindow::createActions()
                              QKeySequence(QStringLiteral("V")),
                              QStringLiteral("Mover (V) — arrastrar la capa activa"),
                              Icons::move());
+    m_actions.textTool = add(QStringLiteral("Texto"), &MainWindow::onSetTextTool,
+                             QKeySequence(QStringLiteral("T")),
+                             QStringLiteral("Texto (T) — insertar texto en la capa activa"),
+                             Icons::text());
 
     // Atajos del lienzo para la herramienta activa (Enter cierra lazo/pluma).
     // Solo se disparan cuando el foco está en el lienzo, para no interferir
@@ -386,6 +392,8 @@ void MainWindow::createMenus()
     QMenu *fileMenu = menuBar()->addMenu(QStringLiteral("&Archivo"));
     fileMenu->addAction(m_actions.newDoc);
     fileMenu->addAction(m_actions.open);
+    m_recentFilesMenu = fileMenu->addMenu(QStringLiteral("Abrir recientes"));
+    rebuildRecentFilesMenu();
     fileMenu->addAction(m_actions.importImage);
     fileMenu->addSeparator();
     fileMenu->addAction(m_actions.save);
@@ -420,6 +428,7 @@ void MainWindow::createMenus()
     toolsMenu->addAction(m_actions.pen);
     toolsMenu->addAction(m_actions.cloneStamp);
     toolsMenu->addAction(m_actions.moveTool);
+    toolsMenu->addAction(m_actions.textTool);
     toolsMenu->addSeparator();
     toolsMenu->addAction(m_actions.hand);
     toolsMenu->addAction(m_actions.zoomTool);
@@ -490,6 +499,7 @@ void MainWindow::createToolBar()
     toolsBar->addAction(m_actions.pen);
     toolsBar->addAction(m_actions.cloneStamp);
     toolsBar->addAction(m_actions.moveTool);
+    toolsBar->addAction(m_actions.textTool);
     toolsBar->addSeparator();
     toolsBar->addAction(m_actions.hand);
     toolsBar->addAction(m_actions.zoomTool);
@@ -682,6 +692,7 @@ bool MainWindow::openFile(const QString &path)
         // El .kra NO se toca: el documento queda "huérfano" y Guardar como
         // propondrá un .nsp nuevo con el mismo nombre.
         adoptDocument(loaded, QString());
+        addRecentFile(path);
         statusBar()->showMessage(QStringLiteral("%1 capas cargadas desde Krita")
                                      .arg(m_document->layerCount()), 5000);
         return true;
@@ -705,6 +716,7 @@ bool MainWindow::openFile(const QString &path)
         // El .clip NO se toca: el documento queda huérfano y Guardar como
         // propondrá un .nsp nuevo con el mismo nombre.
         adoptDocument(loaded, QString());
+        addRecentFile(path);
         statusBar()->showMessage(QStringLiteral("%1 capas cargadas desde CLIP STUDIO")
                                      .arg(m_document->layerCount()), 5000);
         return true;
@@ -729,6 +741,7 @@ bool MainWindow::openFile(const QString &path)
         // El .gif NO se toca: el documento queda huérfano y Guardar como
         // propondrá un .nsp nuevo con el mismo nombre.
         adoptDocument(loaded, QString());
+        addRecentFile(path);
         // Después de adoptar, que `setDocument` de la línea de tiempo ya tiene
         // la tira hecha y puede rearmar el reloj con la cadencia del archivo.
         m_animationDock->setFps(fps);
@@ -747,6 +760,7 @@ bool MainWindow::openFile(const QString &path)
     if (!error.isEmpty())
         QMessageBox::warning(this, QStringLiteral("Aviso al abrir"), error);
     adoptDocument(loaded, path);
+    addRecentFile(path);
     return true;
 }
 
@@ -812,6 +826,7 @@ void MainWindow::onSaveDocument()
         QMessageBox::critical(this, QStringLiteral("Error al guardar"), error);
         return;
     }
+    addRecentFile(m_currentFilePath);
     statusBar()->showMessage(QStringLiteral("Guardado en %1").arg(m_currentFilePath), 3000);
 }
 
@@ -831,6 +846,7 @@ void MainWindow::onSaveDocumentAs()
     }
     // El documento solo "es" ese archivo si el guardado salió bien.
     m_currentFilePath = path;
+    addRecentFile(path);
     updateTitle();
     statusBar()->showMessage(QStringLiteral("Guardado en %1").arg(path), 3000);
 }
@@ -1190,6 +1206,12 @@ void MainWindow::onSetMoveTool()
     m_canvas->setCursor(m_toolManager->currentCursor());
 }
 
+void MainWindow::onSetTextTool()
+{
+    m_toolManager->setCurrentTool(ToolManager::ToolId::Text);
+    m_canvas->setCursor(m_toolManager->currentCursor());
+}
+
 void MainWindow::onCanvasKeyCommand(int key, Qt::KeyboardModifiers modifiers)
 {
     Tool *tool = m_toolManager->currentTool();
@@ -1536,6 +1558,7 @@ void MainWindow::applyTheme(const QString &theme)
     m_actions.pen->setIcon(Icons::pen());
     m_actions.cloneStamp->setIcon(Icons::cloneStamp());
     m_actions.moveTool->setIcon(Icons::move());
+    m_actions.textTool->setIcon(Icons::text());
     m_actions.zoomFit->setIcon(Icons::zoomFit());
     m_actions.zoomActual->setIcon(Icons::zoomActual());
     m_actions.framePlay->setIcon(Icons::play());
@@ -1572,6 +1595,7 @@ void MainWindow::showRadialMenu(const QPoint &globalPos)
         { "Pluma",       ToolManager::ToolId::Pen,        &MainWindow::onSetPenTool,        "pen" },
         { "Clonar",      ToolManager::ToolId::CloneStamp, &MainWindow::onSetCloneStampTool, "cloneStamp" },
         { "Mover",       ToolManager::ToolId::Move,       &MainWindow::onSetMoveTool,       "move" },
+        { "Texto",       ToolManager::ToolId::Text,       &MainWindow::onSetTextTool,       "text" },
         { "Mano",        ToolManager::ToolId::Hand,       &MainWindow::onSetHandTool,       "hand" },
         { "Zoom",        ToolManager::ToolId::Zoom,       &MainWindow::onSetZoomTool,       "zoomTool" },
     };
@@ -1591,6 +1615,76 @@ void MainWindow::showRadialMenu(const QPoint &globalPos)
     }
 
     m_radialMenu->showAt(globalPos);
+}
+
+QStringList MainWindow::recentFiles() const
+{
+    QSettings settings;
+    return settings.value(QStringLiteral("recentFiles")).toStringList();
+}
+
+void MainWindow::addRecentFile(const QString &path)
+{
+    if (path.isEmpty())
+        return;
+    const QString abs = QFileInfo(path).absoluteFilePath();
+    QStringList files = recentFiles();
+    files.removeAll(abs);
+    files.prepend(abs);
+    while (files.size() > 10)
+        files.removeLast();
+    QSettings settings;
+    settings.setValue(QStringLiteral("recentFiles"), files);
+    rebuildRecentFilesMenu();
+}
+
+void MainWindow::rebuildRecentFilesMenu()
+{
+    if (!m_recentFilesMenu)
+        return;
+    m_recentFilesMenu->clear();
+    const QStringList files = recentFiles();
+    if (files.isEmpty()) {
+        QAction *none = m_recentFilesMenu->addAction(QStringLiteral("(vacío)"));
+        none->setEnabled(false);
+        return;
+    }
+    for (const QString &path : files) {
+        const QString label = QFileInfo(path).fileName().isEmpty() ? path : QFileInfo(path).fileName();
+        QAction *act = m_recentFilesMenu->addAction(label);
+        act->setToolTip(path);
+        act->setData(path);
+        act->setEnabled(QFileInfo::exists(path));
+        connect(act, &QAction::triggered, this, &MainWindow::openRecentFile);
+    }
+    m_recentFilesMenu->addSeparator();
+    QAction *clearAct = m_recentFilesMenu->addAction(QStringLiteral("Limpiar lista"));
+    connect(clearAct, &QAction::triggered, this, [this]() {
+        QSettings settings;
+        settings.remove(QStringLiteral("recentFiles"));
+        rebuildRecentFilesMenu();
+    });
+}
+
+void MainWindow::openRecentFile()
+{
+    QAction *act = qobject_cast<QAction *>(sender());
+    if (!act)
+        return;
+    const QString path = act->data().toString();
+    if (path.isEmpty())
+        return;
+    if (!QFileInfo::exists(path)) {
+        QMessageBox::warning(this, QStringLiteral("Archivo no encontrado"),
+                             QStringLiteral("El archivo ya no existe:\n%1").arg(path));
+        QStringList files = recentFiles();
+        files.removeAll(path);
+        QSettings settings;
+        settings.setValue(QStringLiteral("recentFiles"), files);
+        rebuildRecentFilesMenu();
+        return;
+    }
+    openFile(path);
 }
 
 void MainWindow::updateZoomLabel(qreal factor)

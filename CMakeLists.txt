@@ -41,6 +41,7 @@ set(SOURCES
     src/tools/PenTool.cpp
     src/tools/CloneStampTool.cpp
     src/tools/MoveTool.cpp
+    src/tools/TextTool.cpp
     src/ui/MainWindow.cpp
     src/ui/CarbonPaperOverlay.cpp
     src/ui/LayerDock.cpp
@@ -94,6 +95,7 @@ set(HEADERS
     src/tools/PenTool.h
     src/tools/CloneStampTool.h
     src/tools/MoveTool.h
+    src/tools/TextTool.h
     src/ui/MainWindow.h
     src/ui/CarbonPaperOverlay.h
     src/ui/LayerDock.h

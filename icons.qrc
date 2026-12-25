@@ -44,6 +44,7 @@
     <file alias="prev.svg">icons/prev.svg</file>
     <file alias="select.svg">icons/select.svg</file>
     <file alias="smudge.svg">icons/smudge.svg</file>
+    <file alias="text.svg">icons/text.svg</file>
     <file alias="symmetry.svg">icons/symmetry.svg</file>
     <file alias="unlock.svg">icons/unlock.svg</file>
     <file alias="zoomActual.svg">icons/zoomActual.svg</file>
@@ -94,6 +95,7 @@
     <file alias="prev.svg">icons/dark/prev.svg</file>
     <file alias="select.svg">icons/dark/select.svg</file>
     <file alias="smudge.svg">icons/dark/smudge.svg</file>
+    <file alias="text.svg">icons/dark/text.svg</file>
     <file alias="symmetry.svg">icons/dark/symmetry.svg</file>
     <file alias="unlock.svg">icons/dark/unlock.svg</file>
     <file alias="zoomActual.svg">icons/dark/zoomActual.svg</file>

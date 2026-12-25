@@ -83,6 +83,7 @@ inline QIcon liquify() { return icon(QStringLiteral("liquify")); }
 inline QIcon pen() { return icon(QStringLiteral("pen")); }
 inline QIcon cloneStamp() { return icon(QStringLiteral("cloneStamp")); }
 inline QIcon move() { return icon(QStringLiteral("move")); }
+inline QIcon text() { return icon(QStringLiteral("text")); }
 inline QIcon symmetry() { return icon(QStringLiteral("symmetry")); }
 inline QIcon perspective() { return icon(QStringLiteral("perspective")); }
 inline QIcon zoomFit() { return icon(QStringLiteral("zoomFit")); }
